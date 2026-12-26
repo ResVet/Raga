@@ -32,7 +32,7 @@ const FOOT: Pt[] = [[69.8, 219], [71.4, 225], [74.6, 229.4], [74.4, 232.2], [68,
 const LEG_MED: Pt[] = [[63, 219], [63.4, 206], [62.6, 192], [63.4, 178], [63.6, 164], [62.8, 150], [61.6, 138], [60, 131.5]];
 const RIGHT_HALF = [NECK, SHOULDER, ARM_LAT, THUMB, HAND, ARM_MED, TORSO, LEG_LAT, FOOT, LEG_MED];
 
-const OUTLINE =
+export const OUTLINE =
   RIGHT_HALF.map((r, i) => run(r, i === 0)).join('') +
   [...RIGHT_HALF].reverse().map((r) => run(mirror([...r].reverse()), false)).join('');
 
@@ -40,7 +40,7 @@ const OUTLINE =
 const ARM_AREA = run(mirror([[79, 43.8], [84.2, 47.4], [86.6, 53]]), true) + run(mirror(ARM_LAT), false) + run(mirror(THUMB), false) + run(mirror(HAND), false) + run(mirror(ARM_MED), false) + 'Z';
 const LEG_AREA = run(mirror(LEG_LAT), true) + run(mirror(FOOT), false) + run(mirror(LEG_MED), false) + 'L41.6 124Z';
 
-const DETAIL = [
+export const DETAIL = [
   'M61.6 42.4C67 41.4 74 43.6 80.4 45.6', 'M58.4 42.4C53 41.4 46 43.6 39.6 45.6', // clavicles
   'M48.6 89.6Q54 79.6 60 77.2Q66 79.6 71.4 89.6', // costal margin
   'M77 113.6Q70 122 63.6 128.8', 'M43 113.6Q50 122 56.4 128.8', // inguinal ligaments

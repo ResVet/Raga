@@ -21,7 +21,9 @@ import { SettingsDialog } from './ui/Settings';
 import { Mark } from './ui/icons';
 import { regionBoxes, inRegion } from './ui/regions';
 import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
-import { applyEffects, loadMotionModule, motionPlayer, onContextLost, setLandmarkAreas, supportsEffects, tierEffects, type MotionClip, type MotionModule } from './ui/engineExtras';
+import { applyEffects, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
+import { clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
+import type { JointId } from './engine/motionTable';
 import { COMPACT_QUERY, useMedia } from './ui/hooks';
 
 type EngineQuality = ConstructorParameters<typeof Engine>[1]['quality'];
@@ -46,7 +48,8 @@ const PACK_LAYERS: Partial<Record<PackId, LayerId[]>> = {
 const GUTTER = 16;
 const GAUGE_W = 176;
 const TRAY_H = 70;
-const BAR_H = 64;
+const BAR_H = 76;
+const BAR_H_COMPACT = 98;
 
 function webglOK() {
   try {
@@ -100,12 +103,13 @@ export default function App() {
   const [fxDefaults, setFxDefaults] = useState<Effects>(TIER_EFFECTS[settings.quality]);
   const [fxSupported, setFxSupported] = useState(false);
   // motion
-  const [motionMod, setMotionMod] = useState<MotionModule | null>(null);
   const [motionSide, setMotionSide] = useState<'l' | 'r'>('r');
   const [loadedClip, setLoadedClip] = useState<MotionClip | null>(null);
   const [loadingClip, setLoadingClip] = useState<string | null>(null);
-  const player = useMemo(() => motionPlayer(engine), [engine]);
-  const motionAvailable = !!motionMod && !!player;
+  const [motionJoint, setMotionJoint] = useState<JointId>('shoulder');
+  const [onlyWorking, setOnlyWorking] = useState(true);
+  const clipRun = useRef(0);
+  const player = engine?.motion ?? null;
 
   const setSettings = useCallback((p: Partial<Settings>) => {
     setSettingsState((s) => {
@@ -183,7 +187,6 @@ export default function App() {
         (window as unknown as { __raga: unknown }).__raga = { engine: e, db: d };
       })
       .catch((err) => setBoot({ p: 0, err: String(err), done: false }));
-    loadMotionModule().then(setMotionMod);
     return () => {
       window.clearTimeout(lostTimer);
       offLost();
@@ -323,29 +326,25 @@ export default function App() {
 
   // clips the selected muscle or joint can play
   const selClips = useMemo((): MotionClip[] => {
-    if (!motionMod || !db || sel?.type !== 'structure') return [];
+    if (!db || sel?.type !== 'structure') return [];
     const rec = db.byId.get(sel.id);
     if (!rec || (rec.pack !== 'muscles' && rec.pack !== 'joints')) return [];
-    try {
-      const key = rec.pack === 'muscles' ? muscleKeyOf(rec) : db.parentConcept(rec) ?? rec.k;
-      let list = motionMod.clipsForKey(db, key, rec.side ?? 'r');
-      // the movement table lists some muscles under the key of each head only
-      if ((!Array.isArray(list) || !list.length) && key !== rec.k) list = motionMod.clipsForKey(db, rec.k, rec.side ?? 'r');
-      return Array.isArray(list) ? list.slice(0, 4) : [];
-    } catch {
-      return [];
-    }
-  }, [motionMod, db, sel, muscleKeyOf]);
+    const key = rec.pack === 'muscles' ? muscleKeyOf(rec) : db.parentConcept(rec) ?? rec.k;
+    let list = clipsForKey(db, key, rec.side ?? 'r');
+    // the movement table lists some muscles under the key of each head only
+    if (!list.length && key !== rec.k) list = clipsForKey(db, rec.k, rec.side ?? 'r');
+    return list.slice(0, 4);
+  }, [db, sel, muscleKeyOf]);
 
-  const jointClips = useMemo((): MotionClip[] => {
-    if (!motionMod || !db) return [];
-    try {
-      const list = motionMod.jointClips(db, motionSide);
-      return Array.isArray(list) ? list : [];
-    } catch {
-      return [];
-    }
-  }, [motionMod, db, motionSide]);
+  const jointClips = useMemo(() => (db ? clipsOfJoints(db, motionSide) : []), [db, motionSide]);
+
+  // while a movement plays: the bones and the muscles that take part in it, unless the whole body is wanted
+  const working = useMemo(() => {
+    if (!loadedClip || !onlyWorking || !db) return null;
+    const ids = new Set([...loadedClip.muscles, ...loadedClip.assist, ...loadedClip.stretch]);
+    for (const r of db.structures) if (r.pack === 'skeleton' || r.pack === 'joints') ids.add(r.id);
+    return ids;
+  }, [loadedClip, onlyWorking, db]);
 
   // ------------------------------------------------------------------ push atlas state into the engine
   const inAtlas = mode === 'atlas' || mode === 'motion';
@@ -361,7 +360,7 @@ export default function App() {
       engine.setColorMode(atlas.colorMode);
       engine.setClip(atlas.clip);
       engine.setHidden(hidden);
-      engine.setIsolate(isolate);
+      engine.setIsolate(working ?? isolate);
       if (atlas.region && atlas.region !== 'body') {
         const def = REGIONS.find((r) => r.id === atlas.region)!;
         engine.setRegion(regionBoxes(engine, atlas.region), def.path ?? null);
@@ -398,14 +397,14 @@ export default function App() {
       engine.setAttachments(att);
     });
     engine.setExplode(loadedClip ? 0 : atlas.explode);
-  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, sel, selIds, attachOn, muscleKeyOf, siblingsOf, loadedClip]);
+  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, attachOn, muscleKeyOf, siblingsOf, loadedClip]);
 
   useEffect(() => {
     if (attachOn) ensurePacks(['attachments']);
   }, [attachOn, ensurePacks]);
 
   // the engine centres the specimen in the area the glass leaves free
-  const rightPanel = inAtlas && (!!sel || (mode === 'motion' && motionAvailable));
+  const rightPanel = inAtlas && (!!sel || mode === 'motion');
   useEffect(() => {
     // a quiz station measures its own panels and sets the insets itself (ui/QuizStation.tsx)
     if (!engine || mode === 'quiz') return;
@@ -414,7 +413,7 @@ export default function App() {
       const safeB = probe.current ? parseFloat(getComputedStyle(probe.current).paddingBottom) || 0 : 0;
       let left = 0, right = 0, bottom = 0;
       if (inAtlas) {
-        const bar = loadedClip ? BAR_H + 10 : 0;
+        const bar = loadedClip ? (compact ? BAR_H_COMPACT : BAR_H) + 10 : 0;
         if (!compact) {
           left = GUTTER * 2 + GAUGE_W;
           right = rightPanel ? GUTTER * 2 + (w >= 1200 ? 372 : 336) : 0;
@@ -668,29 +667,34 @@ export default function App() {
   };
 
   // ------------------------------------------------------------------ motion
-  const playClip = async (clip: MotionClip, frame: boolean) => {
-    if (!player) return;
+  const playClip = async (clip: MotionClip) => {
+    if (!player || !engine) return;
+    const run = ++clipRun.current;
     setLoadingClip(clip.id);
     try {
-      await ensurePacks(clip.packs);
+      await Promise.all([ensurePacks(clip.packs), player.prepare(clip)]);
+      // the muscles may have arrived only now: tie them up before the first frame
+      await player.prepare(clip);
+      if (run !== clipRun.current) return;
       const layers = clip.packs.flatMap((pk) => PACK_LAYERS[pk] ?? []);
       setAtlas((a) => ({ ...a, explode: 0, layers: { ...a.layers, ...Object.fromEntries(layers.map((l) => [l, true])) } }));
-      player.play(clip, { loop: true, speed: 1 });
+      player.play(clip);
       setLoadedClip(clip);
-      if (frame && engine) window.setTimeout(() => engine.frameIds([...clip.muscles, ...clip.stretch], { pad: 1.5 }), 40);
+      setMotionJoint(clip.joint);
+      if (compact) setSheet('peek');
+      const v = player.view(clip);
+      if (v) window.setTimeout(() => run === clipRun.current && engine.frameBox(v.box, { dir: v.dir, pad: 1.02 }), 60);
     } catch {
-      toast(t.layerFailed);
+      if (run === clipRun.current) toast(t.layerFailed);
     } finally {
-      setLoadingClip(null);
+      if (run === clipRun.current) setLoadingClip(null);
     }
   };
 
   const stopClip = useCallback(() => {
-    try {
-      player?.stop();
-    } catch {
-      /* already stopped */
-    }
+    clipRun.current++;
+    player?.stop();
+    setLoadingClip(null);
     setLoadedClip(null);
   }, [player]);
 
@@ -754,13 +758,28 @@ export default function App() {
         setQuizFocus(k);
         setMode('quiz');
       }}
-      clips={player ? selClips : []}
-      onPlayClip={(c) => playClip(c, false)}
+      clips={selClips}
+      onPlayClip={playClip}
       playingId={loadedClip?.id ?? null}
     />
   );
-  const motionPanel = motionAvailable && (
-    <MotionPanel clips={jointClips} side={motionSide} onSide={setMotionSide} onPlay={(c) => playClip(c, true)} currentId={loadedClip?.id ?? null} loadingId={loadingClip} />
+  const motionPanel = (
+    <MotionPanel
+      clips={jointClips}
+      side={motionSide}
+      onSide={(s) => {
+        setMotionSide(s);
+        // the movement that is playing changes sides with the switch
+        const same = loadedClip && !loadedClip.solo && !(loadedClip.def.both && !loadedClip.def.sided) && db ? clipsOfJoints(db, s).find((c) => c.def === loadedClip.def) : null;
+        if (same) void playClip(same);
+      }}
+      joint={motionJoint}
+      onJoint={setMotionJoint}
+      onPlay={playClip}
+      onMuscle={onKey}
+      current={loadedClip}
+      loadingId={loadingClip}
+    />
   );
 
   return (
@@ -781,7 +800,7 @@ export default function App() {
                       onOpacity={(l, v) => setAtlas((a) => ({ ...a, opacity: { ...a.opacity, [l]: v } }))}
                       onColorMode={(m) => setAtlas((a) => ({ ...a, colorMode: m }))}
                     />
-                    <BodyMap region={atlas.region} onRegion={onRegion} className="glass settle" />
+                    {mode === 'atlas' && <BodyMap region={atlas.region} onRegion={onRegion} className="glass settle" />}
                   </div>
                 ) : (
                   <DepthGauge
@@ -795,7 +814,7 @@ export default function App() {
                 )}
                 {sel ? (
                   tag
-                ) : mode === 'motion' && motionPanel ? (
+                ) : mode === 'motion' ? (
                   compact ? (
                     <Sheet h={sheet} onH={setSheet} label={t.sheetHandle} className="motion-sheet">
                       <div className="sheet-scroll">{motionPanel}</div>
@@ -812,7 +831,7 @@ export default function App() {
                   </Sheet>
                 )}
                 <div className={`tray-dock ${rightPanel ? 'with-right' : ''}`}>
-                  {loadedClip && player && <MotionBar player={player} clip={loadedClip} onStop={stopClip} />}
+                  {loadedClip && player && <MotionBar player={player} clip={loadedClip} only={onlyWorking} onOnly={setOnlyWorking} onStop={stopClip} />}
                   <InstrumentTray
                     atlas={atlas}
                     onChange={(patch) => setAtlas((a) => ({ ...a, ...patch }))}
@@ -852,7 +871,6 @@ export default function App() {
             setSettings={setSettings}
             mode={mode}
             onMode={setMode}
-            motionAvailable={motionAvailable}
             compact={compact}
             search={ctx && !compact ? (
               <Ctx.Provider value={ctx}>

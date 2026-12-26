@@ -14,7 +14,6 @@ interface Props {
   setSettings: (s: Partial<Settings>) => void;
   mode: Mode;
   onMode: (m: Mode) => void;
-  motionAvailable: boolean;
   compact: boolean;
   search: ReactNode | null;
   onSearchOpen: () => void;
@@ -96,7 +95,7 @@ export function Header(p: Props) {
   const menuBtn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useDismiss(menuOpen, () => setMenuOpen(false), [menuBtn, menuRef]);
-  const modes: Mode[] = ['atlas', ...(p.motionAvailable ? (['motion'] as Mode[]) : []), 'quiz', 'progress', 'about'];
+  const modes: Mode[] = ['atlas', 'motion', 'quiz', 'progress', 'about'];
   const label = (m: Mode) => t[m];
   const langBtn = (
     <button className="hdr-btn lang" onClick={() => p.setSettings({ lang: settings.lang === 'en' ? 'id' : 'en' })} aria-label={`${t.language}: ${settings.lang === 'en' ? t.langNameEn : t.langNameId}. ${t.langSwitch}`}>

@@ -21,36 +21,36 @@ export interface Binding {
 
 const M = 4;
 
-/** For vertices at `p` (world rest positions, three per vertex) find nodes and weights. */
-export function bindVertices(p: ArrayLike<number>, set: NodeSet): Binding {
-  const n = p.length / 3, N = set.pos.length / 3, X = set.pos;
-  const idx = new Uint16Array(n * M), w = new Uint8Array(n * M);
-  if (N === 0 || n === 0) return { idx, w };
-  const links = set.link.length / 2;
+/** Nodes made ready for binding: neighbours, and which links are worth testing where. */
+export interface NodeIndex {
+  /** links that can be nearest to a point of this small cell */
+  near(x: number, y: number, z: number): Uint16Array;
+  /** squared distance to a link */
+  dist(e: number, x: number, y: number, z: number): number;
+  /** both ends of a link and everything next to them */
+  cand: Uint16Array[];
+  pos: Float32Array;
+}
+
+export function indexNodes(set: NodeSet): NodeIndex {
+  const N = set.pos.length / 3, X = set.pos, L = set.link, links = L.length / 2;
   const nb: number[][] = Array.from({ length: N }, () => []);
   let mean = 0;
   for (let e = 0; e < links; e++) {
-    const a = set.link[e * 2], b = set.link[e * 2 + 1];
+    const a = L[e * 2], b = L[e * 2 + 1];
     nb[a].push(b);
     nb[b].push(a);
     mean += Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]);
   }
   mean = links ? mean / links : 0.01;
-  // candidate nodes of a link: both ends and everything next to them
+  // a node without neighbours counts as a link to itself
+  const ends: number[] = Array.from(L);
+  for (let i = 0; i < N; i++) if (!nb[i].length) ends.push(i, i);
+  const n = ends.length / 2;
   const cand: Uint16Array[] = [];
-  for (let e = 0; e < Math.max(1, links); e++) {
-    const s = new Set<number>();
-    if (links) {
-      for (const q of [set.link[e * 2], set.link[e * 2 + 1]]) {
-        s.add(q);
-        for (const r of nb[q]) s.add(r);
-      }
-    } else for (let i = 0; i < N; i++) s.add(i);
-    cand.push(Uint16Array.from(s));
-  }
-  const seg2 = (e: number, x: number, y: number, z: number) => {
-    if (!links) return 0;
-    const a = set.link[e * 2] * 3, b = set.link[e * 2 + 1] * 3;
+  for (let e = 0; e < n; e++) cand.push(Uint16Array.from(new Set([ends[e * 2], ends[e * 2 + 1], ...nb[ends[e * 2]], ...nb[ends[e * 2 + 1]]])));
+  const dist = (e: number, x: number, y: number, z: number) => {
+    const a = ends[e * 2] * 3, b = ends[e * 2 + 1] * 3;
     const ax = X[a], ay = X[a + 1], az = X[a + 2], bx = X[b] - ax, by = X[b + 1] - ay, bz = X[b + 2] - az;
     const px = x - ax, py = y - ay, pz = z - az;
     let t = (px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz || 1);
@@ -58,34 +58,45 @@ export function bindVertices(p: ArrayLike<number>, set: NodeSet): Binding {
     const dx = px - bx * t, dy = py - by * t, dz = pz - bz * t;
     return dx * dx + dy * dy + dz * dz;
   };
-  // links worth testing per cell of a grid: no vertex of the cell can have its nearest link elsewhere
-  const g = Math.max(0.003, mean * 0.6), diag = g * Math.sqrt(3);
-  const cells = new Map<string, Uint16Array>();
-  const cell = (i: number, j: number, k: number) => {
-    const key = `${i},${j},${k}`;
-    let c = cells.get(key);
-    if (!c) {
-      const x = (i + 0.5) * g, y = (j + 0.5) * g, z = (k + 0.5) * g;
-      const d = new Float64Array(Math.max(1, links));
-      let m = Infinity;
-      for (let e = 0; e < d.length; e++) {
-        d[e] = Math.sqrt(seg2(e, x, y, z));
-        if (d[e] < m) m = d[e];
+  // Two sizes of cells. A link is kept for a cell when it is the nearest one for at least one point in it.
+  const all = Uint16Array.from({ length: n }, (_, i) => i);
+  const level = (g: number, from: (x: number, y: number, z: number) => Uint16Array) => {
+    const cells = new Map<string, Uint16Array>(), diag = g * Math.sqrt(3);
+    return (px: number, py: number, pz: number) => {
+      const i = Math.floor(px / g), j = Math.floor(py / g), k = Math.floor(pz / g), key = `${i},${j},${k}`;
+      let c = cells.get(key);
+      if (!c) {
+        const x = (i + 0.5) * g, y = (j + 0.5) * g, z = (k + 0.5) * g, src = from(x, y, z);
+        const d = new Float64Array(src.length);
+        let m = Infinity;
+        for (let q = 0; q < src.length; q++) {
+          d[q] = Math.sqrt(dist(src[q], x, y, z));
+          if (d[q] < m) m = d[q];
+        }
+        c = src.filter((_, q) => d[q] <= m + diag);
+        cells.set(key, c);
       }
-      const l: number[] = [];
-      for (let e = 0; e < d.length; e++) if (d[e] <= m + diag) l.push(e);
-      c = Uint16Array.from(l);
-      cells.set(key, c);
-    }
-    return c;
+      return c;
+    };
   };
+  const g = Math.max(0.003, mean * 0.6);
+  // the small cells lie inside the large ones, so nothing is lost on the way down
+  const wide = n > 200 ? level(g * 6, () => all) : () => all;
+  return { near: level(g, wide), dist, cand, pos: X };
+}
+
+/** For vertices at `p` (world rest positions, three per vertex) find nodes and weights. */
+export function bindVertices(p: ArrayLike<number>, set: NodeSet | NodeIndex): Binding {
+  const n = p.length / 3, idx = new Uint16Array(n * M), w = new Uint8Array(n * M);
+  if (n === 0 || set.pos.length === 0) return { idx, w };
+  const { near, dist, cand, pos: X } = 'near' in set ? set : indexNodes(set);
   const bi = new Int32Array(M + 1), bd = new Float64Array(M + 1), f = new Float64Array(M);
   for (let v = 0; v < n; v++) {
     const x = p[v * 3], y = p[v * 3 + 1], z = p[v * 3 + 2];
-    const c = cell(Math.floor(x / g), Math.floor(y / g), Math.floor(z / g));
+    const c = near(x, y, z);
     let e = c[0], m = Infinity;
     for (let q = 0; q < c.length; q++) {
-      const d = seg2(c[q], x, y, z);
+      const d = dist(c[q], x, y, z);
       if (d < m) {
         m = d;
         e = c[q];

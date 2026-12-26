@@ -5,7 +5,7 @@ import type { Bi, Definition, LandmarkRec } from '../data/types';
 import { slug } from '../data/text';
 import { cleanLatin } from '../data/db';
 import { Sheet, type SheetH } from './Sheet';
-import type { MotionClip } from './engineExtras';
+import type { MotionClip } from '../engine/motion';
 import { IconAttach, IconClose, IconEyeOff, IconFocus, IconIsolate, IconPin, IconPlay } from './icons';
 import { prefersReducedMotion } from './hooks';
 import { LandmarkGroups } from './Landmarks';

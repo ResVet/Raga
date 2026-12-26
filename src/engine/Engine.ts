@@ -647,10 +647,14 @@ export class Engine {
       this.pendingApply = true;
       return;
     }
+    let changed = false;
     for (const o of this.objects.values()) {
-      o.root.visible = this.visibleFor(o);
+      const v = this.visibleFor(o);
+      changed ||= v !== o.root.visible;
+      o.root.visible = v;
       this.applyLook(o);
     }
+    if (changed && this.motion.busy) this.motion.packLoaded();
     this.pickablesDirty = true;
     this.visVersion++;
     this.updateExplodeTargets();

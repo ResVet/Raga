@@ -20,19 +20,16 @@ export interface Cluster extends NodeSet {
   half: boolean;
 }
 
-/** A structure without a simulation of its own: it is carried by the bones and muscles beside it. */
+/** Structures without a simulation of their own: they are carried by the bones and muscles beside them. */
 export interface Follower extends NodeSet {
-  id: string;
-  half: 'r' | 'l';
-  /** nodes are given for the right side and mirrored */
-  mirror: boolean;
+  n: number;
   /** drivers per node */
   k: number;
   /** driver numbers: segments first, then cluster nodes; 32768 is added for the left half */
   drv: Uint16Array;
   w: Uint8Array;
-  /** segments and clusters (numbered after the segments) that carry any part of it, with the same flag */
-  near: number[];
+  /** structure id -> segments and clusters (numbered after the segments) that carry any part of it, same flag */
+  members: Map<string, number[]>;
 }
 
 export interface RigStatic {
@@ -47,7 +44,7 @@ export interface RigStatic {
   clusterOf: Uint16Array;
   /** node -> segment it lies on, for clusters that are at rest */
   home: Uint8Array;
-  followers: Follower[] | null;
+  followers: Follower[];
 }
 
 export interface TrackData {
@@ -84,10 +81,12 @@ export class RigStore {
   }
 
   private async read(): Promise<RigStatic> {
-    const [skeleton, info, buf] = await Promise.all([
+    const [skeleton, info, buf, fol, fbuf] = await Promise.all([
       this.get('skeleton.json').then((r) => r.json() as Promise<SkeletonDef>),
       this.get('rig.json').then((r) => r.json() as Promise<{ segs: string[]; clusters: { id: string; m: string[]; n: number; l: number; half?: 1 }[] }>),
       this.get('rig.bin').then((r) => r.arrayBuffer()),
+      this.get('follow.json').then((r) => r.json() as Promise<{ k: number; groups: { n: number; l: number; m: [string, ...number[]][] }[] }>),
+      this.get('follow.bin').then((r) => r.arrayBuffer()),
     ]);
     const clusters: Cluster[] = [];
     const byKey = new Map<string, Cluster>();
@@ -107,7 +106,21 @@ export class RigStore {
     const clusterOf = new Uint16Array(base);
     clusters.forEach((c, i) => clusterOf.fill(i, c.base, c.base + c.n));
     const home = new Uint8Array(buf.slice(o, o + base));
-    return { skeleton, segs: info.segs, clusters, byKey, nodes: base, clusterOf, home, followers: null };
+    const followers: Follower[] = [];
+    o = 0;
+    for (const g of fol.groups) {
+      const pos = new Float32Array(g.n * 3), q = new Int16Array(fbuf, o, g.n * 3);
+      for (let i = 0; i < pos.length; i++) pos[i] = q[i] / POS_Q;
+      o += g.n * 6;
+      const link = new Uint16Array(fbuf, o, g.l * 2);
+      o += g.l * 4;
+      const drv = new Uint16Array(fbuf, o, g.n * fol.k);
+      o += g.n * fol.k * 2;
+      const w = new Uint8Array(fbuf, o, g.n * fol.k);
+      o += g.n * fol.k;
+      followers.push({ n: g.n, k: fol.k, pos, link, drv, w, members: new Map(g.m.map(([id, ...near]) => [id, near])) });
+    }
+    return { skeleton, segs: info.segs, clusters, byKey, nodes: base, clusterOf, home, followers };
   }
 
   track(id: string): Promise<TrackData> {

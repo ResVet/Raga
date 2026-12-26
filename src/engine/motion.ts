@@ -18,7 +18,7 @@ import { NODE_TEX } from './organic';
 import { JOINT_KEYS, JOINT_NAMES, MOVEMENTS, MUSCLES, type JointId, type MovementDef, type MovementId, type Names } from './motionTable';
 import { RigStore, nodeMotion, type Cluster, type Follower, type RigStatic, type TrackData } from './rigStore';
 import { Skeleton, invert, mul, otherSide, type Mat, type Pose } from './skeleton';
-import { skinPoints, type Binding } from './soft';
+import { skinPoints, type Binding, type NodeSet } from './soft';
 import { TRACKS, poseAt, type Track } from './tracks';
 import type { BindJob } from './bind.worker';
 
@@ -50,12 +50,14 @@ export interface MotionState {
   /** place in the cycle, 0 to 1 */
   t: number;
   playing: boolean;
-  /** joint angles shown for this clip, in the order of `clip.def.show` */
+  /** joint angles shown for this clip, in the order of `clip.def.show`; the sign gives the direction */
   angles: number[];
 }
 
 const trackById = new Map(TRACKS.map((t) => [t.id, t]));
 const PACKS: PackId[] = ['skeleton', 'muscles'];
+// right shoulder blade of the model at rest: from the medial end of its spine to the acromion, and the normal of its body
+const BLADE_X = [-0.829, 0.397, 0.394], BLADE_N = [-0.376, 0.1264, -0.918];
 const FADE = 0.55; // seconds to pass from one movement to the next
 
 // ------------------------------------------------------------------ clips
@@ -251,6 +253,7 @@ export class Motion {
   private M = new Map<string, Mat>();
   private rigid: { o: SObj; seg: string }[] = [];
   private soft: Soft[] = [];
+  private carried: { f: Follower; base: number; nodes: number[] }[] = [];
   private bases = new Map<string, number>();
   private tex: THREE.DataTexture | null = null;
   private texData = new Float32Array(0);
@@ -261,6 +264,8 @@ export class Motion {
   private worker: Worker | null = null;
   private jobs = new Map<number, (b: Binding) => void>();
   private jobNo = 0;
+  /** node sets the worker already has */
+  private sent = new Map<NodeSet, number>();
   private binding = new WeakMap<THREE.BufferGeometry, Promise<void>>();
   private token = 0;
   private tickL = new Set<() => void>();
@@ -333,7 +338,7 @@ export class Motion {
 
   state(): MotionState {
     const c = this.clip;
-    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => Math.abs((this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0) - (s.zero ?? 0))) : [] };
+    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => (this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0) - (s.zero ?? 0)) : [] };
   }
 
   /** Share of an arm movement that comes from the shoulder blade, in degrees; null for other clips. */
@@ -341,10 +346,13 @@ export class Motion {
     const c = this.clip;
     if (!c || !this.skel || !/^sh-(abd|flex)$/.test(c.def.track)) return null;
     const all = Math.abs(this.pose[`${c.side}/${c.def.show[0].dof}`] ?? 0);
-    const s = this.M.get(`scapula-${c.side}`);
-    if (!s || all < 1) return { scapula: 0, humerus: all };
-    // turn of the blade in the plane of the back of the chest
-    const up = Math.abs((Math.atan2(s[4], s[0]) * 180) / Math.PI);
+    const m = this.M.get(`scapula-${c.side}`);
+    if (!m || all < 1) return { scapula: 0, humerus: all };
+    // turn of the blade in its own plane (right-hand space)
+    const T = c.side === 'l' ? mirrored(m) : m, [x, y, z] = BLADE_X, n = BLADE_N;
+    const u = T[0] * x + T[1] * y + T[2] * z, v = T[4] * x + T[5] * y + T[6] * z, w = T[8] * x + T[9] * y + T[10] * z;
+    const sin = (y * w - z * v) * n[0] + (z * u - x * w) * n[1] + (x * v - y * u) * n[2];
+    const up = Math.max(0, Math.min(all, (Math.atan2(sin, x * u + y * v + z * w) * 180) / Math.PI));
     return { scapula: up, humerus: Math.max(0, all - up) };
   }
 
@@ -458,10 +466,11 @@ export class Motion {
     return changed;
   }
 
-  /** A pack finished loading: let its structures join the movement. */
+  /** Structures were loaded, shown or hidden: let the visible ones join the movement. */
   packLoaded() {
     if (this.phase === 'idle' || !this.st) return;
     this.allocate();
+    this.tie();
     this.applyPose();
     this.host.invalidate();
   }
@@ -510,8 +519,8 @@ export class Motion {
       if (g.getAttribute('aNode')) return undefined;
       let p = this.binding.get(g);
       if (!p) {
-        const pos = worldPositions(s.o, mesh, s.half === 'l' && (s.c >= 0 || !!s.fol?.mirror));
-        p = this.ask({ id: 0, pos, nodes: set.pos.slice(), link: set.link.slice(), split: half ? set.pos.length / 3 : 0 }).then((b) => {
+        const pos = worldPositions(s.o, mesh, s.half === 'l');
+        p = this.ask(pos, set, half ? set.pos.length / 3 : 0).then((b) => {
           g.setAttribute('aNode', new THREE.BufferAttribute(b.idx, 4));
           g.setAttribute('aNodeW', new THREE.BufferAttribute(b.w, 4, true));
         });
@@ -521,18 +530,26 @@ export class Motion {
     }));
   }
 
-  private ask(job: BindJob): Promise<Binding> {
+  private ask(pos: Float32Array, set: NodeSet, split: number): Promise<Binding> {
     if (!this.worker) {
       this.worker = new Worker(new URL('./bind.worker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e: MessageEvent<Binding & { id: number }>) => {
         this.jobs.get(e.data.id)?.(e.data);
         this.jobs.delete(e.data.id);
       };
+      this.sent.clear();
     }
-    job.id = ++this.jobNo;
+    let no = this.sent.get(set);
+    const job: BindJob = { id: ++this.jobNo, pos, set: no ?? this.sent.size, split };
+    if (no === undefined) {
+      no = this.sent.size;
+      this.sent.set(set, no);
+      job.nodes = set.pos;
+      job.link = set.link.slice();
+    }
     return new Promise((ok) => {
       this.jobs.set(job.id, ok);
-      this.worker!.postMessage(job, [job.pos.buffer, job.nodes.buffer, job.link.buffer]);
+      this.worker!.postMessage(job, [job.pos.buffer]);
     });
   }
 
@@ -546,7 +563,11 @@ export class Motion {
     this.last = performance.now();
     this.dirty = true;
     this.host.invalidate();
-    // the rest of the moving structures are tied up while the movement already runs
+    this.tie();
+  }
+
+  /** Ties up the moving structures that are not ready yet, while the movement already runs. */
+  private tie() {
     const token = this.token;
     void (async () => {
       for (const s of [...this.soft]) {
@@ -604,6 +625,7 @@ export class Motion {
     this.track = track;
     this.def = def;
     this.clearLooks();
+    this.widen(clip);
     this.clip = clip;
     if (clip) this.setLooks(clip);
     this.dirty = true;
@@ -613,6 +635,8 @@ export class Motion {
   /** The change is complete: only the structures of the present movement bend from here on. */
   private settle() {
     this.w = 1;
+    this.scope.clear();
+    this.widen(this.clip);
     if (this.phase === 'pre') this.phase = 'cycle';
     for (const h of ['r', 'l'] as const) {
       const S = this.halves![h];
@@ -625,6 +649,7 @@ export class Motion {
   private finish() {
     this.phase = 'idle';
     this.pose = {};
+    this.scope.clear();
     for (const h of ['r', 'l'] as const) {
       this.halves![h].active.clear();
       this.halves![h].snaps.clear();
@@ -733,22 +758,21 @@ export class Motion {
     for (const s of list) s.base = want(s.c, st.clusters[s.c].half && s.o.rec.side === null ? 'r' : s.half);
     const taken = new Set(list.map((s) => s.o));
     this.soft = list;
-    // followers of what moves
-    if (st.followers) for (const f of st.followers) {
-      const o = objs.get(f.id);
-      if (!o || taken.has(o) || !this.moves(f)) continue;
-      this.soft.push({ o, c: -1, half: f.half, base: n, fol: f });
-      taken.add(o);
-      n += f.pos.length / 3;
+    // everything beside them that can be seen
+    for (const f of st.followers) {
+      let used = false;
+      for (const [id, near] of f.members) {
+        const o = objs.get(id);
+        if (!o || taken.has(o) || !this.shown(o) || !this.moves(near)) continue;
+        this.soft.push({ o, c: -1, half: 'r', base: n, fol: f });
+        taken.add(o);
+        used = true;
+      }
+      if (!used) continue;
+      this.carried.push({ f, base: n, nodes: this.stirred(f, n) });
+      n += f.n;
     }
-    const rows = Math.max(1, Math.ceil((n * 3) / TEX_W));
-    if (!this.tex || this.tex.image.height < rows) {
-      this.tex?.dispose();
-      const h = Math.max(rows, 8);
-      this.texData = new Float32Array(TEX_W * h * 4);
-      this.tex = new THREE.DataTexture(this.texData, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
-      NODE_TEX.value = this.tex;
-    }
+    this.grow(n * 12);
     for (const s of this.soft) {
       s.o.rig.uNodeBase.value = s.base;
       for (const m of s.o.meshes) {
@@ -774,20 +798,60 @@ export class Motion {
     this.rigid = rigid;
   }
 
-  /** Does any bone or muscle beside this follower move at present? */
-  private moves(f: Follower): boolean {
-    const st = this.st!, H = this.halves!;
-    if (this.clip?.def.both) return true;
-    const c = this.clip?.side ?? (H.r.active.size ? 'r' : 'l');
-    return f.near.some((d) => {
-      const h: Half = d & 32768 ? 'l' : 'r';
-      const q = d & 32767;
-      if (q >= st.segs.length) {
-        const ci = q - st.segs.length;
-        return H[h].active.has(ci) || (h === c && !!this.track?.rigid.has(ci));
+  /** Makes room in the node texture, keeping what is already written. */
+  private grow(numbers: number) {
+    const rows = Math.max(8, Math.ceil(numbers / (TEX_W * 4)));
+    if (this.tex && this.tex.image.height >= rows) return;
+    const old = this.texData, h = this.tex ? Math.max(rows, Math.ceil(this.tex.image.height * 1.5)) : rows;
+    this.tex?.dispose();
+    this.texData = new Float32Array(TEX_W * h * 4);
+    this.texData.set(old);
+    this.tex = new THREE.DataTexture(this.texData, TEX_W, h, THREE.RGBAFormat, THREE.FloatType);
+    NODE_TEX.value = this.tex;
+  }
+
+  /** Hidden structures are left alone until they are shown. */
+  private shown(o: SObj) {
+    return o.root.visible;
+  }
+
+  /** Parts of the body that move at present: one half, or both with the bones of the midline. */
+  private scope = new Set<Half | 'mid'>();
+  private widen(clip: MotionClip | null) {
+    if (clip) for (const h of clip.def.both ? (['r', 'l', 'mid'] as const) : ([clip.side] as const)) this.scope.add(h);
+  }
+
+  /** Does this bone or muscle move at present? Muscles are numbered after the segments; 32768 marks the left half. */
+  private stirs(d: number): boolean {
+    const st = this.st!, h: Half = d & 32768 ? 'l' : 'r', q = d & 32767;
+    if (q < st.segs.length) return this.scope.has(st.segs[q].endsWith('-r') ? h : 'mid');
+    return this.halves![h].active.has(q - st.segs.length) || this.scope.has(h);
+  }
+
+  /** Does anything beside a carried structure move at present? */
+  private moves(near: number[]): boolean {
+    return near.some((d) => this.stirs(d));
+  }
+
+  /** Nodes of a group with a moving neighbour; the others are written once, at rest. */
+  private stirred(f: Follower, base: number): number[] {
+    const st = this.st!, S = st.segs.length, out: number[] = [], known = new Map<number, boolean>();
+    const need = (base + f.n) * 12;
+    this.grow(need);
+    for (let i = 0; i < f.n; i++) {
+      let on = false;
+      for (let k = 0; k < f.k && !on; k++) {
+        if (!f.w[i * f.k + k]) continue;
+        const d = f.drv[i * f.k + k], q = d & 32767;
+        const key = q < S ? d : (S + st.clusterOf[q - S]) | (d & 32768);
+        let m = known.get(key);
+        if (m === undefined) known.set(key, (m = this.stirs(key)));
+        on = m;
       }
-      return st.segs[q].endsWith('-r') ? h === c : false;
-    });
+      if (on) out.push(i);
+      else this.texData.set(ID, (base + i) * 12);
+    }
+    return out;
   }
 
   /** Puts everything back to the shape of the model. */
@@ -799,6 +863,7 @@ export class Motion {
     }
     for (const r of this.rigid) this.restore(r.o);
     this.soft = [];
+    this.carried = [];
     this.rigid = [];
   }
 
@@ -849,20 +914,41 @@ export class Motion {
         }
       }
     }
+    for (const c of this.carried) this.poseFollower(c.f, c.base, c.nodes);
     for (const s of this.soft) {
-      if (s.fol) this.poseFollower(s.fol, s.base);
       const ready = s.o.meshes.every((m) => (m.geometry as THREE.BufferGeometry).getAttribute('aNode'));
       s.o.rig.uRigOn.value = ready ? 1 : 0;
       if (ready) this.restore(s.o);
       else {
         // not tied up yet: ride on the node in the middle until it is
-        const n = s.fol ? s.fol.pos.length / 3 : st.clusters[s.c].n;
-        this.setRigid(s.o, d.subarray((s.base + (n >> 1)) * 12, (s.base + (n >> 1)) * 12 + 12));
+        const o = (s.base + this.middle(s)) * 12;
+        this.setRigid(s.o, d.subarray(o, o + 12));
       }
     }
     if (this.tex) this.tex.needsUpdate = true;
     this.poseNo++;
     this.host.onPose();
+  }
+
+  private mids = new WeakMap<SObj, number>();
+  /** The node nearest to the middle of a structure. */
+  private middle(s: Soft): number {
+    let q = this.mids.get(s.o);
+    if (q === undefined) {
+      const X = (s.fol ?? this.st!.clusters[s.c]).pos, c = s.o.box.getCenter(new THREE.Vector3());
+      if (s.half === 'l') c.x = -c.x;
+      let m = Infinity;
+      q = 0;
+      for (let i = 0; i < X.length; i += 3) {
+        const e = (X[i] - c.x) ** 2 + (X[i + 1] - c.y) ** 2 + (X[i + 2] - c.z) ** 2;
+        if (e < m) {
+          m = e;
+          q = i / 3;
+        }
+      }
+      this.mids.set(s.o, q);
+    }
+    return q;
   }
 
   private poseCluster(c: Cluster, ci: number, S: HalfState, on: boolean, e: number) {
@@ -918,10 +1004,10 @@ export class Motion {
   }
 
   /** Motion of a structure that is carried by the bones and muscles beside it. */
-  private poseFollower(f: Follower, base: number) {
+  private poseFollower(f: Follower, base: number, nodes: number[]) {
     const st = this.st!, H = this.halves!, d = this.texData, S = st.segs.length;
-    const n = f.pos.length / 3, K = f.k;
-    for (let i = 0; i < n; i++) {
+    const K = f.k;
+    for (const i of nodes) {
       const o = (base + i) * 12;
       for (let k = 0; k < 12; k++) d[o + k] = 0;
       for (let k = 0; k < K; k++) {
@@ -963,10 +1049,9 @@ export class Motion {
     for (const s of this.soft) {
       if (!this.isSoft(s.o) || !s.o.root.visible || !use(s.o)) continue;
       const set = s.fol ?? this.st.clusters[s.c];
-      const n = set.pos.length / 3;
       box.makeEmpty();
-      const flip = s.half === 'l' && (s.c >= 0 || !!s.fol?.mirror) ? -1 : 1;
-      for (let i = 0; i < n; i++) {
+      const flip = s.half === 'l' ? -1 : 1;
+      for (const i of this.nodesOf(s)) {
         const o = (s.base + i) * 12, x = flip * set.pos[i * 3], y = set.pos[i * 3 + 1], z = set.pos[i * 3 + 2], d = this.texData;
         box.expandByPoint(v.set(d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3], d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7], d[o + 8] * x + d[o + 9] * y + d[o + 10] * z + d[o + 11]));
       }
@@ -1007,6 +1092,24 @@ export class Motion {
     return hits.sort((p, q) => p.distance - q.distance);
   }
 
+  private usedNodes = new WeakMap<SObj, number[]>();
+  /** The nodes that a structure follows, out of those it shares with its neighbours. */
+  private nodesOf(s: Soft): number[] {
+    let l = this.usedNodes.get(s.o);
+    if (!l) {
+      const n = (s.fol ?? this.st!.clusters[s.c]).pos.length / 3, seen = new Uint8Array(n);
+      for (const m of s.o.meshes) {
+        const a = (m.geometry as THREE.BufferGeometry).getAttribute('aNode');
+        // nodes above n are the mirrored half of an unpaired muscle
+        if (a) for (const i of a.array as Uint16Array) if (i < n) seen[i] = 1;
+      }
+      l = [];
+      for (let i = 0; i < n; i++) if (seen[i]) l.push(i);
+      this.usedNodes.set(s.o, l);
+    }
+    return l;
+  }
+
   /** World positions of a bent mesh, kept until the pose changes. */
   private skinned(s: Soft, mesh: THREE.Mesh): Float32Array {
     const c = this.skinCache.get(mesh);
@@ -1023,10 +1126,10 @@ export class Motion {
   centre(id: string): THREE.Vector3 | null {
     const s = this.soft.find((x) => x.o.rec.id === id);
     if (!s || !this.st || !this.isSoft(s.o)) return null;
-    const set = s.fol ?? this.st.clusters[s.c], n = set.pos.length / 3, d = this.texData;
-    const flip = s.half === 'l' && (s.c >= 0 || !!s.fol?.mirror) ? -1 : 1;
+    const set = s.fol ?? this.st.clusters[s.c], list = this.nodesOf(s), n = list.length, d = this.texData;
+    const flip = s.half === 'l' ? -1 : 1;
     const out = new THREE.Vector3();
-    for (let i = 0; i < n; i++) {
+    for (const i of list) {
       const o = (s.base + i) * 12, x = flip * set.pos[i * 3], y = set.pos[i * 3 + 1], z = set.pos[i * 3 + 2];
       out.x += d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3];
       out.y += d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7];

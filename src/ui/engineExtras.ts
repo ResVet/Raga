@@ -1,53 +1,10 @@
-// Parts of the engine contract that are being built in parallel (docs/ENGINE_API.md): the motion player,
-// context-loss events and effect switches. Every access is guarded, so the interface builds and runs with
-// or without them, and simply hides what the engine cannot do yet.
+// Optional parts of the engine contract (docs/ENGINE_API.md): context-loss events, effect switches and the
+// colours of the landmark areas. Every access is guarded, so the interface simply hides what is missing.
 import type { Engine } from '../engine/Engine';
-import type { DB } from '../data/db';
-import type { LandmarkRec, PackId } from '../data/types';
+import type { LandmarkRec } from '../data/types';
 import type { Effects, Quality } from './ctx';
 
-export type JointId = 'shoulder' | 'elbow' | 'radioulnar' | 'wrist' | 'hip' | 'knee' | 'ankle' | 'subtalar';
-export type MovementId =
-  | 'flexion' | 'extension' | 'abduction' | 'adduction' | 'medial-rotation' | 'lateral-rotation'
-  | 'pronation' | 'supination' | 'radial-deviation' | 'ulnar-deviation'
-  | 'dorsiflexion' | 'plantarflexion' | 'inversion' | 'eversion';
-
-export interface MotionClip {
-  id: string;
-  side: 'l' | 'r';
-  moves: { joint: JointId; movement: MovementId; deg: number }[];
-  muscles: string[];
-  stretch: string[];
-  label: { la: string; en: string; id: string };
-  packs: PackId[];
-}
-
-export interface MotionState {
-  clip: MotionClip | null;
-  t: number;
-  playing: boolean;
-  angles: number[];
-}
-
-export interface MotionPlayer {
-  play(clip: MotionClip, opts?: { loop?: boolean; speed?: number }): void;
-  pause(): void;
-  resume(): void;
-  stop(): void;
-  scrub(t: number): void;
-  setSpeed(x: number): void;
-  setLoop(on: boolean): void;
-  state(): MotionState;
-  onTick(cb: () => void): () => void;
-}
-
-export interface MotionModule {
-  clipsForKey(db: DB, key: string, side: 'l' | 'r'): MotionClip[];
-  jointClips(db: DB, side: 'l' | 'r'): MotionClip[];
-}
-
 interface Extras {
-  motion?: MotionPlayer;
   onContextLost?: (cb: () => void) => (() => void) | void;
   setEffects?: (e: Partial<Effects>) => void;
   getEffects?: () => Partial<Effects> | undefined;
@@ -55,32 +12,6 @@ interface Extras {
 }
 
 const extras = (e: Engine) => e as unknown as Extras;
-
-export function motionPlayer(e: Engine | null): MotionPlayer | null {
-  if (!e) return null;
-  try {
-    const m = extras(e).motion;
-    return m && typeof m.play === 'function' && typeof m.state === 'function' && typeof m.onTick === 'function' ? m : null;
-  } catch {
-    return null;
-  }
-}
-
-// The motion module is looked up with a glob, so the build passes whether or not the file exists yet.
-const motionFiles = import.meta.glob<MotionModule>('../engine/motion.ts');
-let motionModule: Promise<MotionModule | null> | null = null;
-
-export function loadMotionModule(): Promise<MotionModule | null> {
-  if (!motionModule) {
-    const load = motionFiles['../engine/motion.ts'];
-    motionModule = load
-      ? load()
-          .then((m) => (m && typeof m.clipsForKey === 'function' && typeof m.jointClips === 'function' ? m : null))
-          .catch(() => null)
-      : Promise.resolve(null);
-  }
-  return motionModule;
-}
 
 export function onContextLost(e: Engine, cb: () => void): () => void {
   const f = extras(e).onContextLost;
