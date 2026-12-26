@@ -11,6 +11,7 @@
 //   4  attachment areas: laid onto the rounded bones again, at the height they had
 //   5  the three flat muscles of the belly are flesh up to the linea alba in the source. Their aponeuroses, which
 //      form the sheath of the rectus, get the material of a tendon (and catalog.json says so)
+//   6  tendons that pass over a joint: long edges are split, so that they bend in a curve
 //
 // A file that has been through this carries `refined` in its extras and is left alone.
 //   npm i --no-save @gltf-transform/core @gltf-transform/extensions meshoptimizer
@@ -296,6 +297,19 @@ function write(doc, node, m) {
   }
 }
 
+// broad sheets of tendon that do not bend sharply
+const BROAD = /iliotibial|epicranial|latissimus|diaphragm|trapezius|gluteus|abdominal|abdominis|frontal|occipital/;
+
+/** 6: no edge between two points of a tendon longer than `most` mm */
+function supple(m, most) {
+  for (let k = 0; k < 4; k++) {
+    const N = pointNormals(m), before = m.P.length, firm = new Set();
+    for (const p of m.prims) if (p.pr.getMaterial().getName() === 'tendon') for (const i of p.I) firm.add(p.w[i]);
+    split(m, (a, b) => (firm.has(a) && firm.has(b) && len(sub(m.P[a], m.P[b])) > most * MM ? bow(m, N, a, b)[0] : null));
+    if (m.P.length === before) break;
+  }
+}
+
 const triangles = (doc) => doc.getRoot().listMeshes().reduce((s, m) => s + m.listPrimitives().reduce((v, p) => v + p.getIndices().getCount() / 3, 0), 0);
 export { io, models, TIERS, FACETED, SLAB, read, write, round, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
 
@@ -380,10 +394,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }));
     await pack(tier, 'attachments', (doc) => each(doc, (node) => { const m = read(node); drape(m, flat, bones, t.skeleton[0], 3); write(doc, node, m); }));
     await pack(tier, 'muscles', (doc) => each(doc, (node, id) => {
-      const flat = APONEUROSIS[id.replace(/-[lr]$/, '')];
-      if (!FACETED.test(id) && !flat) return;
+      const flat = APONEUROSIS[id.replace(/-[lr]$/, '')], bends = !BROAD.test(id) && node.getMesh().listPrimitives().some((p) => p.getMaterial().getName() === 'tendon');
+      if (!FACETED.test(id) && !flat && !bends) return;
       const m = read(node);
       if (FACETED.test(id)) shade(m, 50);
+      if (bends) supple(m, { ultra: 4.5, high: 6.5, lite: 10 }[tier]);
       if (flat) aponeurosis(doc, node, m, flat, { ultra: 2.3, high: 3.4, lite: 5.5 }[tier]);
       write(doc, node, m);
     }));

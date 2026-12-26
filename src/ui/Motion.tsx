@@ -69,7 +69,7 @@ const arc = (c: number, r: number, a: number, b: number) => {
   const at = (t: number) => `${(c + r * Math.sin(2 * Math.PI * t)).toFixed(2)} ${(c - r * Math.cos(2 * Math.PI * t)).toFixed(2)}`;
   return `M${at(a)}A${r} ${r} 0 ${b - a > 0.5 ? 1 : 0} 1 ${at(b)}`;
 };
-const ends = (d: MovementDef): [number, number] => [d.from - (d.show[0].zero ?? 0), d.to - (d.show[0].zero ?? 0)];
+const ends = (d: MovementDef): [number, number] => [shown(d.show[0], d.from), shown(d.show[0], d.to)];
 
 /** Small drawing of a range of movement. */
 function Fan({ def, flip }: { def: MovementDef; flip: boolean }) {

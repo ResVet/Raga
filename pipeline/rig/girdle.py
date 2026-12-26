@@ -161,7 +161,7 @@ def main(verbose=True):
             if a == 0:
                 rows[name].append((a, np.zeros(6), np.zeros(4)))
                 continue
-            v, e = fit(lit, [3, 1.0, 0, 5, 1.0, 1.6])
+            v, e = fit(lit, [3, 1.0, 0, 5, 1.0, 2.6])
             rows[name].append((a, v, e))
     for name in rows:
         for k, j in (("clav_retr", 0), ("clav_elev", 1), ("clav_ax", 2), ("scap_ir", 3), ("scap_up", 4), ("scap_tilt", 5)):

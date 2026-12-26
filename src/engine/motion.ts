@@ -375,7 +375,7 @@ export class Motion {
 
   state(): MotionState {
     const c = this.clip;
-    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => (this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0) - (s.zero ?? 0)) : [] };
+    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => shown(s, this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0)) : [] };
   }
 
   /** Share of an arm movement that comes from the shoulder blade, in degrees; null for other clips. */

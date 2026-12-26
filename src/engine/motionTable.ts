@@ -39,6 +39,17 @@ export interface Readout {
   /** value at which the count starts */
   zero?: number;
   unit?: '°' | '%';
+  /** what is shown for a value of the joint angle where that is not the angle itself */
+  as?: [number, number][];
+}
+
+/** The number shown for a joint angle. */
+export function shown(s: Readout, v: number): number {
+  if (!s.as) return v - (s.zero ?? 0);
+  let k = 1;
+  while (k < s.as.length - 1 && v > s.as[k][0]) k++;
+  const [a, b] = [s.as[k - 1], s.as[k]];
+  return a[1] + ((b[1] - a[1]) * (v - a[0])) / (b[0] - a[0]);
 }
 
 export interface MovementDef {
@@ -125,6 +136,9 @@ const TAR = ['external-part-of-thyro-arytenoid-muscle', 'thyro-epiglottic-part-o
 const N = (la: string, en: string, id: string): Names => ({ la, en, id });
 const deg = (dof: string, zero = 0, tag?: string): Readout => ({ dof, zero, tag });
 
+/** Turn of the shoulder blade against the angle of the arm, as it is in the skeleton (scap_up_ab in skeleton.json). */
+export const BLADE: [number, number][] = [[0, 0], [30, 4], [60, 12], [90, 20], [120, 27], [150, 33], [170, 37]];
+
 /**
  * Activity of the leg muscles over the walking cycle, simplified from the electromyograms in Perry and Burnfield,
  * Gait Analysis, 2nd ed.
@@ -164,9 +178,9 @@ export const MOVEMENTS: MovementDef[] = [
     prime: ['serratus-anterior-muscle'], assist: ['pectoralis-minor-muscle'], anta: [TRAP_T, ...RHOMB], name: N('Protractio scapulae', 'Protraction', 'Protraksi') },
   { joint: 'scapula', movement: 'retraction', track: 'gi-pro', from: 0, to: -14, show: [deg('gird.pro')], view: [-0.35, 0.3, -1],
     prime: [TRAP_T, ...RHOMB], assist: [TRAP_A, TRAP_D], anta: ['serratus-anterior-muscle', 'pectoralis-minor-muscle'], name: N('Retractio scapulae', 'Retraction', 'Retraksi') },
-  { joint: 'scapula', movement: 'upward-rotation', track: 'sh-abd', from: 0, to: 165, show: [deg('sh.abd')], view: [-0.45, 0.1, -1],
+  { joint: 'scapula', movement: 'upward-rotation', track: 'sh-abd', from: 0, to: 165, show: [{ dof: 'sh.abd', as: BLADE }], view: [-0.45, 0.1, -1],
     prime: ['serratus-anterior-muscle', TRAP_A, TRAP_D], assist: [TRAP_T], anta: ['levator-scapulae', ...RHOMB, 'pectoralis-minor-muscle'], name: N('Rotatio superior scapulae', 'Upward rotation', 'Rotasi ke atas') },
-  { joint: 'scapula', movement: 'downward-rotation', track: 'sh-abd', from: 165, to: 0, show: [deg('sh.abd')], view: [-0.45, 0.1, -1],
+  { joint: 'scapula', movement: 'downward-rotation', track: 'sh-abd', from: 165, to: 0, show: [{ dof: 'sh.abd', as: BLADE }], view: [-0.45, 0.1, -1],
     prime: ['levator-scapulae', ...RHOMB, 'pectoralis-minor-muscle'], assist: [LAT], anta: ['serratus-anterior-muscle', TRAP_A, TRAP_D], name: N('Rotatio inferior scapulae', 'Downward rotation', 'Rotasi ke bawah') },
 
   // ---------------------------------------------------------------- shoulder

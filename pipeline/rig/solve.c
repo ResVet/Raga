@@ -703,6 +703,21 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
           if (nk < cap) { K[nk].i = i; memcpy(K[nk].n, nr, 12); K[nk].b = dot3(nr, x[i]) + fminf(push, 3); K[nk].k = 1.2f * fa * c->wd[i]; nk++; }
         }
       }
+      // the corner of a bone (the lower angle of the shoulder blade under latissimus dorsi) fits between the nodes of a
+      // sheet: the middle of a long link is kept off the bones too
+      if (c->sheet) for (int i = 0; i < n; i++) for (int k = c->st[i]; k < c->st[i + 1]; k++) {
+        int j = c->adj[k]; if (j < i || (fx[i] && fx[j]) || dist3(x[i], x[j]) < 7) continue;
+        float mx[3], y[3], v, gr[3]; for (int e = 0; e < 3; e++) mx[e] = 0.5f * (x[i][e] + x[j][e]);
+        for (int s = 0; s < nsdf && s < nseg; s++) {
+          if (!G[s].d) continue;
+          const float *m = seg(t, s); float cc[3]; xf(m, G[s].c, cc); if (dist3(cc, mx) > G[s].r) continue;
+          float want = 0.5f * (c->off[i] + c->off[j]) + 0.8f; xfi(m, mx, y); if (!sample(G + s, y, &v, gr) || v >= want) continue;
+          float x0[3], v0 = 1e9; for (int e = 0; e < 3; e++) x0[e] = 0.5f * (c->X[i][e] + c->X[j][e]); sample(G + s, x0, &v0, NULL);
+          float cl = fminf(want, v0 + 0.3f * dist3(y, x0)); if (v >= cl) continue;
+          float w[3] = {m[0] * gr[0] + m[1] * gr[1] + m[2] * gr[2], m[4] * gr[0] + m[5] * gr[1] + m[6] * gr[2], m[8] * gr[0] + m[9] * gr[1] + m[10] * gr[2]};
+          for (int e = 0; e < 2 && nk < cap; e++) { int a = e ? j : i; if (fx[a]) continue; K[nk].i = a; memcpy(K[nk].n, w, 12); K[nk].b = dot3(w, x[a]) + fminf(cl - v, 6); K[nk].k = 1.5f * c->wd[a]; nk++; }
+        }
+      }
       dbgk = nk;
       if (getenv("RIG_DEBUG") && t < 1 && nk) for (int k = 0; k < nk && k < 6; k++) fprintf(stderr, "  it %d contact node %d push %.3f\n", it, K[k].i, K[k].b - dot3(K[k].n, x[K[k].i]));
       // positions
