@@ -1,11 +1,12 @@
 // What the 3D view shows for a quiz station: before the answer, and once it is known.
 import * as THREE from 'three';
 import type { Engine, Tint } from '../engine/Engine';
-import { LAYERS, type LayerId } from '../engine/layers';
+import { LAYERS, layerOf, type LayerId } from '../engine/layers';
 import { jointClips, type MotionClip } from '../engine/motion';
 import type { DB } from '../data/db';
 import { JOINT_SITES } from '../data/joints';
 import type { Question } from '../quiz/decks';
+import type { OnModel } from '../quiz/onModel';
 import { jointRoom } from './engineExtras';
 import { idsInRegion } from './regions';
 
@@ -91,15 +92,19 @@ function pinLandmark(engine: Engine, q: Question, close: boolean): boolean {
  * The side to look from. `dir` is kept unless the target is mostly hidden from there and turning around
  * the body shows clearly more of it (a carpal bone seen from the wrong side sits behind its neighbours).
  */
-function clearestSide(engine: Engine, ids: string[], dir: THREE.Vector3, solid?: (id: string) => boolean): THREE.Vector3 {
+function clearestSide(engine: Engine, ids: string[], dir: THREE.Vector3, solid?: (id: string) => boolean, tilt = false): THREE.Vector3 {
   let best = dir;
   let share = engine.visibleShare(ids, dir, solid);
   if (share >= 0.6) return dir;
   const up = new THREE.Vector3(0, 1, 0);
-  for (const deg of [60, -60, 120, -120, 180]) {
+  const turns: [number, number][] = [[60, 0], [-60, 0], [120, 0], [-120, 0], [180, 0]];
+  // from above or below only when no other side shows it
+  if (tilt) turns.push([0, 0.8], [180, 0.8], [0, -0.8], [180, -0.8]);
+  for (const [deg, y] of turns) {
     const alt = dir.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(deg));
+    if (y) alt.setY(0).normalize().multiplyScalar(0.6).setY(y);
     const s = engine.visibleShare(ids, alt, solid);
-    if (s > share + 0.12) {
+    if (s > share + (y ? 0.25 : 0.12)) {
       best = alt;
       share = s;
       if (s >= 0.8) break;
@@ -305,4 +310,67 @@ export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, p
     engine.setXray(true, focus);
     pinLandmark(engine, q, false);
   }
+}
+
+/** Lights up the answer once its packs are there. The structure that was asked about stays pink, the answer is green. */
+export async function showOnModel(engine: Engine, db: DB, q: Question, m: OnModel, clip: MotionClip | null, alive: () => boolean) {
+  const skeleton = [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id);
+  if (clip) {
+    await engine.motion.prepare(clip);
+    if (!alive()) return;
+    engine.batch(() => {
+      engine.setTint(new Map());
+      engine.setXray(false, null);
+      engine.setIsolate(new Set([...skeleton, ...clip.muscles, ...clip.assist, ...clip.stretch]));
+    });
+    engine.motion.play(clip, { loop: true, speed: 1 });
+    const v = engine.motion.view(clip);
+    if (v) engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    return;
+  }
+  const ids = m.ids.filter((id) => engine.objects.has(id));
+  if (!ids.length) return;
+  const areas = q.type === 'origin' || q.type === 'insertion', bone = new Set(skeleton);
+  // a muscle would lie over its own origin and over its nerve: it is only hinted at
+  const hint = areas || q.type === 'nerve';
+  // an origin outside the body part (the latissimus dorsi comes from the spine and the pelvis) needs all the bones
+  const part = q.region ? skeletonOf(engine, q) : skeleton;
+  const carriers = areas ? db.attachments.filter((a) => a.bone && ids.includes(a.id)).map((a) => a.bone!) : [];
+  // and the ribs only stand in front of the shoulder blade and the arm when nothing is attached to them
+  const chest = /rib-|rib$|costal-cartilage|sternum|xiphoid/;
+  const around = (carriers.every((b) => part.includes(b)) ? part : skeleton).filter((b) => !areas || !chest.test(b) || carriers.some((c) => chest.test(c)));
+  const focus = new Set([...ids, ...(hint ? [] : q.ids), ...(q.type === 'articulates' ? [] : around)]);
+  engine.batch(() => {
+    for (const id of ids) {
+      const layer = layerOf(db.byId.get(id)!);
+      if (layer !== 'attachments') engine.setLayer(layer, true);
+    }
+    if (areas) engine.setAttachments(ids);
+    if (hint || q.region) engine.setIsolate(new Set([...around, ...q.ids, ...ids]));
+    const tints = new Map<string, Tint>();
+    if (!hint) q.ids.forEach((id) => tints.set(id, 'target'));
+    if (!areas) ids.forEach((id) => tints.set(id, 'right'));
+    engine.setTint(tints);
+    engine.setXray(true, focus);
+  });
+  const boxOf = (list: string[]) => {
+    const b = new THREE.Box3();
+    for (const id of list) {
+      const o = engine.objects.get(id);
+      if (o) b.union(o.box);
+    }
+    return b;
+  };
+  const size = (b: THREE.Box3) => b.getBoundingSphere(new THREE.Sphere()).radius;
+  const asked = boxOf(q.ids);
+  let box = areas ? boxOf(ids) : boxOf([...q.ids, ...ids]);
+  // a nerve that runs through the whole limb would push the muscle far away
+  if (!areas && size(box) > 2.4 * size(asked)) box = asked;
+  const least = 0.075 / Math.max(size(box), 0.01);
+  const solid = (id: string) => (areas || q.type === 'nerve' ? bone.has(id) : focus.has(id));
+  // a painted area is looked at face on, anything else from where the student is
+  const view = (areas && engine.faceOn(ids, solid)) || clearestSide(engine, ids, engine.camera.position.clone().sub(engine.controls.target).normalize(), solid, true);
+  // on the inner side of a cartilage, or under the transverse processes: the bones are faded too
+  if (engine.visibleShare(ids, view, solid, 60) < 0.3) engine.setXray(true, new Set(ids));
+  engine.frameBox(box, { dir: view, pad: Math.max(1.2, least) });
 }

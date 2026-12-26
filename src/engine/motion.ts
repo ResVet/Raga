@@ -125,7 +125,8 @@ function build(db: DB, def: MovementDef, side: Half, opt: { limit?: number; only
 export function clipsForKey(db: DB, key: string, side: Half): MotionClip[] {
   const joint = JOINT_KEYS[key];
   if (joint) return jointClips(db, side).filter((c) => c.joint === joint);
-  let k = key;
+  // the text of a muscle with several heads is filed as `pronator-teres-muscle`, its group in the model as `pronator-teres`
+  let k = MUSCLES[key] ? key : key.replace(/-muscle$/, '');
   let entry = MUSCLES[k];
   if (!entry) {
     const rec = db.byKey.get(key)?.[0];

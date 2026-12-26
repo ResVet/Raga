@@ -69,7 +69,9 @@ function read(node) {
       N.push(len(a) < 0.5 ? null : unit([a[0] / S[0], a[1] / S[1], a[2] / S[2]]));
       A.push(ao ? ao.getScalar(i) : 1);
     }
-    return { pr, w, N, A, I: [...pr.getIndices().getArray()] };
+    const I = [...pr.getIndices().getArray()];
+    if (S[0] * S[1] * S[2] < 0) for (let t = 0; t < I.length; t += 3) [I[t + 1], I[t + 2]] = [I[t + 2], I[t + 1]]; // a mirrored node turns its triangles round
+    return { pr, w, N, A, I };
   });
   const m = { P, prims, mended: 0 };
   // a normal without length turns the pixel black
@@ -530,13 +532,19 @@ function organTree(m) {
 }
 
 const triangles = (doc) => doc.getRoot().listMeshes().reduce((s, m) => s + m.listPrimitives().reduce((v, p) => v + p.getIndices().getCount() / 3, 0), 0);
-export { io, models, TIERS, FACETED, SLAB, read, write, mend, round, rings, dock, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
+export { io, models, TIERS, FACETED, SLAB, read, write, mend, round, rings, dock, organTree, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
 
 // ------------------------------------------------------------------ run
 async function pack(tier, name, change) {
   const file = path.join(models, TIERS[tier].dir, `${name}.glb`), doc = await io.read(file);
   if (doc.getRoot().getExtras().refined) { console.log(tier, name, 'has been refined before'); return doc; }
   const size = fs.statSync(file).size, before = triangles(doc);
+  // the left and the right side can be one mesh, drawn mirrored; each gets its own before anything is changed
+  for (const mesh of doc.getRoot().listMeshes()) for (const node of mesh.listParents().filter((x) => x.propertyType === 'Node').slice(1)) {
+    const own = doc.createMesh(node.getName());
+    for (const pr of mesh.listPrimitives()) { const q = pr.clone().setIndices(pr.getIndices().clone()); for (const x of pr.listSemantics()) q.setAttribute(x, pr.getAttribute(x).clone()); own.addPrimitive(q); }
+    node.setMesh(own);
+  }
   await change(doc);
   doc.getRoot().setExtras({ ...doc.getRoot().getExtras(), refined: 1 });
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: tier === 'ultra' ? EXTMeshoptCompression.EncoderMethod.QUANTIZE : EXTMeshoptCompression.EncoderMethod.FILTER });
@@ -545,19 +553,26 @@ async function pack(tier, name, change) {
   return doc;
 }
 
-/** 4: an area painted on a bone follows its new surface at the height it had over the old one. */
-function drape(m, old, now, off, passes) {
-  const hit = {}, v = new THREE.Vector3(), reach = 4 * MM;
-  const on = (tree, p) => { hit.point = null; tree.closestPointToPoint(v.set(...p), hit, 0, reach); return hit.point && hit.distance < reach ? [hit.point.toArray(), tree.normal(hit.faceIndex)] : null; };
-  const h = m.P.map((p) => { const q = on(old, p); return q ? Math.max(0, dot(sub(p, q[0]), q[1])) : NaN; });
+/** 4: an area painted on a bone follows its new surface at the height it had over the old one and is never sunk into it.
+ *  `own` are the trees of the bone it lies on: the base of a metatarsal is closer to the next one than its area is thick. */
+function drape(m, all, own, off, passes) {
+  const hit = {}, v = new THREE.Vector3(), reach = 4 * MM, least = Math.max(0.2, 1.4 * off) * MM; // the middle of a triangle may lie `off` lower than its corners
+  const on = (tree, p) => { hit.point = null; tree.closestPointToPoint(v.set(...p), hit, 0, reach); if (!hit.point || hit.distance > reach) return null; const q = hit.point.toArray(); return [q, tree.smooth ? tree.smooth(hit.faceIndex, q) : tree.normal(hit.faceIndex)]; };
+  const alone = own && m.P.filter((p) => on(own[0], p)).length > 0.8 * m.P.length, [old, now] = alone ? own : all;
+  // the part of an area that lies on a membrane between two bones stands across their edges and stays as it is
+  const N = pointNormals(m), flat = (q, n) => q && (alone || Math.abs(dot(q[1], n)) > 0.4);
+  const h = m.P.map((p, i) => { const q = on(old, p); return flat(q, N[i]) ? Math.max(least, Math.abs(dot(sub(p, q[0]), q[1]))) : NaN; });
   const lay = (p, up) => { if (Number.isNaN(up)) return p; const q = on(now, p); return q ? q[0].map((x, j) => x + q[1][j] * up) : p; };
   m.P = m.P.map((p, i) => lay(p, h[i]));
   for (let k = 0; k < passes; k++) {
     const before = m.P.length;
     split(m, (a, b) => {
-      const p = [0, 1, 2].map((j) => (m.P[a][j] + m.P[b][j]) / 2), up = (h[a] + h[b]) / 2, q = lay(p, up);
-      if (len(sub(p, q)) < off * MM) return null;
-      h.push(up);
+      if (len(sub(m.P[a], m.P[b])) < 6 * off * MM) return null;
+      const at = (t) => { const p = [0, 1, 2].map((j) => m.P[a][j] + (m.P[b][j] - m.P[a][j]) * t), q = lay(p, h[a] + (h[b] - h[a]) * t); return [len(sub(p, q)), q]; };
+      // one look at the middle misses a bone that waves
+      const [half, q] = at(0.5);
+      if (Math.max(half, at(0.25)[0], at(0.75)[0]) < off * MM) return null;
+      h.push((h[a] + h[b]) / 2);
       return q;
     });
     if (m.P.length === before) break;
@@ -595,7 +610,7 @@ function join(a, b) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const tier of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(TIERS)) {
     const t = TIERS[tier], each = (doc, change) => { for (const node of doc.getRoot().listNodes()) if (node.getMesh()) change(node, node.getName()); };
-    const flat = boneTree(await io.read(path.join(models, t.dir, 'skeleton.glb')));
+    const before = await io.read(path.join(models, t.dir, 'skeleton.glb')), flat = boneTree(before), single = new Map();
     const skeleton = await pack(tier, 'skeleton', (doc) => each(doc, (node) => { const m = read(node), n = m.P.length, c = mend(m); round(m, t.skeleton); if (c || m.P.length > n || m.mended) write(doc, node, m); }));
     const bones = boneTree(skeleton);
     await pack(tier, 'joints', (doc) => each(doc, (node, id) => {
@@ -611,7 +626,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (rest.P.length && !/membrane/.test(id)) round(rest, t.joints);
       write(doc, node, done.reduce(join, rest));
     }));
-    await pack(tier, 'attachments', (doc) => each(doc, (node) => { const m = read(node); drape(m, flat, bones, t.skeleton[0], 3); write(doc, node, m); }));
+    const own = (id) => { const b = att.find((a) => a.id === id)?.bone; if (b && !single.has(b)) single.set(b, [before, skeleton].map((doc) => organTree(read(doc.getRoot().listNodes().find((n) => n.getMesh() && n.getName() === b))).tree)); return single.get(b); };
+    await pack(tier, 'attachments', (doc) => each(doc, (node, id) => { const m = read(node); drape(m, [flat, bones], own(id), t.skeleton[0], 6); write(doc, node, m); }));
     await pack(tier, 'muscles', (doc) => each(doc, (node, id) => {
       const flat = APONEUROSIS[id.replace(/-[lr]$/, '')], bends = !BROAD.test(id) && node.getMesh().listPrimitives().some((p) => p.getMaterial().getName() === 'tendon');
       const m = read(node), c = mend(m);

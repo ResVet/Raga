@@ -411,8 +411,12 @@ export default function App() {
         else if (rec.pack === 'muscles') {
           const mk = muscleKeyOf(rec);
           const keys = new Set([mk, rec.k, ...siblingsOf(rec).map((id) => db.byId.get(id)!.k)]);
-          att = db.attachments.filter((a) => keys.has(a.m) && a.side === (rec.side ?? 'r')).map((a) => a.id);
+          att = db.attachmentsOf(keys, rec.side ?? 'r').map((a) => a.id);
         }
+      } else if (attachOn && sel?.type === 'concept' && sel.ids.length) {
+        // a whole muscle picked through the search: all its heads
+        const recs = sel.ids.map((id) => db.byId.get(id)!).filter((r) => r?.pack === 'muscles');
+        if (recs.length) att = db.attachmentsOf([sel.key, ...recs.map((r) => r.k)], recs[0].side ?? 'r').map((a) => a.id);
       }
       engine.setAttachments(att);
     });
@@ -483,8 +487,9 @@ export default function App() {
       if (!rec) return;
       if (rec.pack === 'attachments') {
         const a = db.attachments.find((x) => x.id === rec.id);
-        const ids = a ? db.structures.filter((s) => s.pack === 'muscles' && s.side === a.side && (s.k === a.m || db.parentConcept(s) === a.m)).map((s) => s.id) : [];
-        if (ids.length) setSel({ type: 'structure', id: ids[0] });
+        const of = a ? new Set([a.m, ...(a.with ?? [])]) : null;
+        const own = of && db.structures.find((s) => s.pack === 'muscles' && s.side === a!.side && (of.has(s.k) || of.has(db.parentConcept(s) ?? '')));
+        if (own) setSel({ type: 'structure', id: own.id });
         return;
       }
       pickPoint.current = { id: rec.id, p: hit.point.clone() };
@@ -509,7 +514,7 @@ export default function App() {
       if (!rec) return setHover(null);
       if (rec.pack === 'attachments') {
         const a = db.attachments.find((z) => z.id === id);
-        if (a) setHover({ x, y, label: db.latin(a.m), sub: a.kind === 'origin' ? t.originLegend : t.insertionLegend });
+        if (a) setHover({ x, y, label: db.attachmentName(a), sub: a.kind === 'origin' ? t.originLegend : t.insertionLegend });
         return;
       }
       const mk = muscleKeyOf(rec);

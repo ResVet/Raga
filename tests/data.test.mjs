@@ -21,6 +21,11 @@ for (const tier of ['', 'ultra/', 'lite/']) {
   const g = nodes(`${tier}attachments`), mat = g.materials.map((m) => m.name);
   const wrong = g.scenes[0].nodes.map((i) => g.nodes[i]).filter((n) => att.find((a) => a.id === n.name)?.kind !== mat[g.meshes[n.mesh].primitives[0].material]);
   check(g.scenes[0].nodes.length === att.length && wrong.length === 0, `${tier || 'high/'}attachments: the colours match the roles`, wrong.slice(0, 5).map((n) => n.name).join(' '));
+  // one mesh for both sides, drawn mirrored, was once changed twice: the right area then lay in the gap beside its bone
+  const used = g.nodes.filter((n) => n.mesh !== undefined).map((n) => n.mesh), at = new Map(g.nodes.map((n) => [n.name, n]));
+  check(new Set(used).size === used.length, `${tier || 'high/'}attachments: every area has a mesh of its own`);
+  const off = [...at].filter(([k]) => /r$/.test(k)).filter(([k, a]) => { const b = at.get(`${k.slice(0, -1)}l`); return !b || Math.hypot(a.translation[0] + b.translation[0], a.translation[1] - b.translation[1], a.translation[2] - b.translation[2]) > 0.002 || Math.abs(a.scale[0] / b.scale[0] - 1) > 0.1; });
+  check(off.length === 0, `${tier || 'high/'}attachments: the left side mirrors the right one`, off.map((x) => x[0]).join(' '));
   const m = nodes(`${tier}muscles`), y = (k) => { const n = m.nodes.find((q) => q.name === k); return n.translation[1]; };
   check(y('descending-part-of-trapezius-muscle-r') > y('ascending-part-of-trapezius-muscle-r') + 0.08, `${tier || 'high/'}muscles: the descending part of the trapezius is the upper one`);
 }

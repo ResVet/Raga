@@ -61,6 +61,7 @@ export interface DeckDef {
 
 const UPPER_BONE = /(clavicle|scapula|humerus|radius|ulna|metacarpal-bone|of-hand|scaphoid-bone|lunate-bone|triquetrum-bone|pisiform-bone|trapezium-bone|trapezoid-bone|capitate-bone|hamate-bone)-[lr]$/;
 const LOWER_BONE = /(hip-bone|femur|patella|tibia|fibula|talus|calcaneus|navicular-bone|cuboid-bone|cuneiform-bone|metatarsal-bone|of-foot)-[lr]$/;
+const LARYNX_PART = /thyroid-cartilage|cricoid|arytenoid|corniculate|hyoid/;
 const THORAX_BONE = /(rib-[lr]|costal-cartilage-of-.*|manubrium-of-sternum|body-of-sternum|xiphoid-process|vertebra-t\d+)$/;
 const SKIP_BONE = /tooth|incisor|canine|premolar|molar|alar|septal|cells-of-ethmoid|sinus-of|sesamoid/;
 const UPPER_AXIAL_MUSCLES = /^(pectoralis|subclavius|serratus-anterior|trapezius|latissimus|levator-scapulae|rhomboid|clavicular-head-of-pectoralis|sternocostal-head|abdominal-part-of-pectoralis|ascending-part-of-trapezius|descending-part-of-trapezius|transverse-part-of-trapezius)/;
@@ -88,7 +89,8 @@ function conceptOf(db: DB, s: StructureRec): string {
   return s.k;
 }
 
-function meshesFor(db: DB, key: string, side: 'l' | 'r' | null): string[] {
+/** The meshes that show a concept on one side of the body. */
+export function meshesFor(db: DB, key: string, side: 'l' | 'r' | null): string[] {
   const merged = new Map<string, StructureRec>();
   for (const id of db.idsForKey(key)) {
     const s = db.byId.get(id);
@@ -483,16 +485,21 @@ export const DECKS: DeckDef[] = [
     blurb: { en: 'Sternum, ribs, thoracic muscles, larynx, trachea and bronchi.', id: 'Sternum, costae, otot toraks, laring, trakea, dan bronkus.' },
     types: ['name', 'landmark', 'find', 'lmBone', 'origin', 'insertion', 'nerve', 'from'], packs: ['skeleton', 'muscles', 'viscera'], region: 'thorax',
     build: (db, english) => {
-      const bones = oneSide(db.structures.filter((s) => s.pack === 'skeleton' && (THORAX_BONE.test(s.id) || /thyroid-cartilage|cricoid|arytenoid|corniculate|hyoid/.test(s.id))));
+      const bones = oneSide(db.structures.filter((s) => s.pack === 'skeleton' && (THORAX_BONE.test(s.id) || LARYNX_PART.test(s.id))));
       const ms = musclesWhere(db, (s) => s.path.some((p) => /thorax|thoracic|laryngeal/i.test(p)) && !UPPER_AXIAL_MUSCLES.test(s.k));
       const resp = oneSide(db.structures.filter((s) => s.pack === 'viscera' && layerOf(s) === 'respiratory'));
-      const keys = muscleConcepts(db, ms);
+      // the larynx is looked at on its own: above the ribs its cartilages would hang in the air
+      const inLarynx = (s: StructureRec) => (s.pack === 'skeleton' ? LARYNX_PART.test(s.id) : s.path.some((p) => /laryngeal/i.test(p)));
+      const on = (region: RegionId, mine: (s: StructureRec) => boolean) => [
+        ...nameQuestions(db, english, 'pa6', bones.filter(mine), ['skeleton'], ['skeleton'], false, region),
+        ...landmarkQuestions(db, english, 'pa6', new Set(bones.filter(mine).map((b) => b.id)), region),
+        ...nameQuestions(db, english, 'pa6', ms.filter(mine), ['skeleton', 'muscles'], ['skeleton', 'muscles'], true, region),
+        ...factQuestions(db, 'pa6', muscleConcepts(db, ms.filter(mine)), ['origin', 'insertion', 'nerve'], ['skeleton', 'muscles'], ['skeleton', 'muscles'], region),
+      ];
       return [
-        ...nameQuestions(db, english, 'pa6', bones, ['skeleton'], ['skeleton'], false, 'thorax'),
-        ...landmarkQuestions(db, english, 'pa6', new Set(bones.map((b) => b.id)), 'thorax'),
-        ...nameQuestions(db, english, 'pa6', ms, ['skeleton', 'muscles'], ['skeleton', 'muscles'], true, 'thorax'),
+        ...on('thorax', (s) => !inLarynx(s)),
+        ...on('larynx', inLarynx),
         ...nameQuestions(db, english, 'pa6', resp, ['skeleton', 'respiratory'], ['skeleton', 'viscera'], true, 'thorax'),
-        ...factQuestions(db, 'pa6', keys, ['origin', 'insertion', 'nerve'], ['skeleton', 'muscles'], ['skeleton', 'muscles'], 'thorax'),
         ...factQuestions(db, 'pa6', keysOf(resp).filter((k) => /bronch/.test(k)), ['from'], ['skeleton', 'respiratory'], ['skeleton', 'viscera'], 'thorax'),
       ];
     },

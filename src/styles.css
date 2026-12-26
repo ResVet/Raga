@@ -1549,16 +1549,20 @@ details.more p {
   flex: none;
   filter: drop-shadow(0 0 1px rgba(8, 6, 24, 0.9));
 }
-.key .dot {
+.dot {
+  display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 50%;
 }
-.key .dot.o {
+.dot.o {
   background: var(--origin);
 }
-.key .dot.i {
+.dot.i {
   background: var(--insertion);
+}
+.dot.a {
+  background: var(--right);
 }
 .lm-groups {
   margin-top: 4px;
@@ -2848,10 +2852,17 @@ details.more p {
   color: var(--eosin-pale);
 }
 .feedback {
+  display: flex;
+  flex-direction: column;
   max-height: min(60vh, 520px);
-  overflow: auto;
-  padding: 16px 18px 14px;
+  overflow: hidden;
   animation: rise 0.38s var(--ease) both;
+}
+.fb-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 12px;
 }
 @keyframes rise {
   from {
@@ -2901,17 +2912,34 @@ details.more p {
 .feedback .facts {
   margin-top: 8px;
 }
+.fb-shown {
+  margin: 9px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-1);
+}
+.fb-shown .dot {
+  margin-right: 5px;
+}
+.fb-clips {
+  margin-top: 10px;
+}
+.fb-clips .chip svg {
+  width: 11px;
+  height: 11px;
+}
 .feedback .desc {
   margin-top: 10px;
   font-size: 14px;
   color: var(--ink-1);
 }
 .fb-actions {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 14px;
+  padding: 11px 18px 13px;
+  border-top: 1px solid var(--rule);
 }
 .fb-links {
   display: flex;
@@ -3075,6 +3103,8 @@ details.more p {
   .quiz-wrap.run > .feedback {
     align-self: start;
     max-height: 100%;
+  }
+  .quiz-wrap.run > .answer {
     overflow: auto;
   }
   .quiz-wrap.run > .feedback {
@@ -3786,7 +3816,12 @@ tbody th {
     flex: 1 1 100%;
   }
   .feedback {
-    max-height: 56dvh;
+    max-height: clamp(210px, 100dvh - 350px, 56dvh);
+  }
+  .fb-links {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
   }
   .fb-answer .latin {
     font-size: 25px;
@@ -3864,9 +3899,6 @@ tbody th {
     font-size: 14px;
   }
   .now-card {
-    flex-wrap: wrap;
-  }
-  .fb-actions {
     flex-wrap: wrap;
   }
   .doc {
@@ -3997,21 +4029,33 @@ tbody th {
     padding: 8px;
   }
   .quiz-wrap.run .answer-row {
-    flex-wrap: nowrap;
     gap: 6px;
   }
-  .quiz-wrap.run .answer-row input {
-    flex: 1 1 0;
-    height: 44px;
-    padding: 0 12px;
-  }
+  .quiz-wrap.run .answer-row input,
   .quiz-wrap.run .answer-row .btn {
-    flex: none;
     height: 44px;
     padding: 0 12px;
   }
-  .quiz-wrap.run > .feedback {
-    padding: 11px 13px;
+  /* with the keyboard open there is no room for two rows */
+  .quiz-wrap.run.kb .answer-row {
+    flex-wrap: nowrap;
+  }
+  .quiz-wrap.run.kb .answer-row input {
+    flex: 1 1 0;
+  }
+  .quiz-wrap.run.kb .answer-row .btn {
+    flex: none;
+  }
+  .quiz-wrap.run .fb-body {
+    padding: 11px 13px 9px;
+  }
+  .quiz-wrap.run .fb-actions {
+    padding: 8px 13px 10px;
+  }
+  .quiz-wrap.run .fb-links {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
   }
   .quiz-wrap.run .fb-answer .latin {
     font-size: 21px;

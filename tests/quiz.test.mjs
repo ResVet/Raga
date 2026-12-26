@@ -8,7 +8,7 @@ globalThis.localStorage = {
   removeItem: (k) => void store.delete(k),
 };
 
-const { DB, DECKS, JOINT_SITES, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
+const { DB, DECKS, JOINT_SITES, answerOnModel, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
 
 const data = (f) => JSON.parse(readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
 const db = new DB('/');
@@ -99,6 +99,19 @@ for (const [key, site] of Object.entries(JOINT_SITES)) {
 const named = [...db.content.values()].filter((c) => c.kind === 'joint' && c.facts?.surfaces);
 const lost = named.filter((c) => !db.idsForKey(c.key).length && !db.partsOf(c.key).length).map((c) => c.key);
 check(!lost.length, `every joint with joint surfaces can be shown on the model ${lost.join(' ')}`);
+
+// ---------------------------------------------------------------- answers shown on the model
+// ends on tendons, on an aponeurosis, along all ribs or on the other side have no area on a bone
+const NO_AREA = /^(lumbrical-muscles-of-(hand|foot)|(external|internal|innermost)-intercostal-muscles|oblique-arytenoid-muscle)$|^(palmaris-longus-muscle|quadratus-plantae-muscle|diaphragm):insertion$|^(opponens-digiti-minimi-muscle-of-foot|transverse-arytenoid-muscle):origin$/;
+const shown = { origin: 0, insertion: 0, action: 0 };
+for (const q of [...decks.values()].flat()) {
+  if (!(q.type in shown)) continue;
+  const m = answerOnModel(db, q);
+  if (m) shown[q.type]++;
+  if (m && q.type !== 'action') for (const id of m.ids) if (db.attachments.find((a) => a.id === id)?.kind !== q.type) check(false, `${q.id}: ${id} has the other role`);
+  if (!m && q.type !== 'action' && !NO_AREA.test(q.key) && !NO_AREA.test(`${q.key}:${q.type}`)) check(false, `${q.id}: no painted area for the answer`);
+}
+check(shown.origin > 100 && shown.insertion > 100 && shown.action > 85, `origins, insertions and actions can be shown on the model (${Object.values(shown).join(', ')})`);
 
 // ---------------------------------------------------------------- links between entries
 let links = 0, dead = 0;

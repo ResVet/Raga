@@ -95,7 +95,7 @@ export class DB {
     }
     this.attachments = atts;
     for (const a of atts) {
-      push(this.attByMuscle, a.m, a);
+      for (const m of new Set([a.m, ...(a.with ?? [])])) push(this.attByMuscle, m, a);
       if (a.bone) push(this.attByBone, a.bone, a);
     }
     for (const c of content) this.content.set(c.key, c);
@@ -172,6 +172,19 @@ export class DB {
   siteOf(key: string, side: 'l' | 'r' = 'r'): LandmarkRec | undefined {
     const at = JOINT_SITES[key]?.at;
     return at ? this.lmByKey.get(at)?.find((l) => l.side === side) : undefined;
+  }
+
+  /** The painted areas of a muscle, given by all its keys (the whole and its heads). */
+  attachmentsOf(keys: Iterable<string>, side: 'l' | 'r', kind?: AttachmentRec['kind']): AttachmentRec[] {
+    const out = new Set<AttachmentRec>();
+    for (const k of keys) for (const a of this.attByMuscle.get(k) ?? []) if (a.side === side && (!kind || a.kind === kind)) out.add(a);
+    return [...out];
+  }
+
+  /** Whose area it is; a shared one names all its muscles. */
+  attachmentName(a: AttachmentRec): string {
+    const known = this.content.has(a.m) || this.byKey.has(a.m) || this.groupByKey.has(a.m);
+    return known || !a.with ? this.latin(a.m) : [...new Set(a.with.map((m) => this.latin(m)))].join(', ');
   }
 
   /** The entry with exactly this Latin name, for links from one entry to another. */

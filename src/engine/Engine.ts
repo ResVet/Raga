@@ -693,7 +693,9 @@ export class Engine {
       if (tint) {
         org.uTint.value.set(tint.color);
         // selected bones keep the eosin rim but only a faint fill, so landmark decals stay readable
-        org.uTintAmt.value = o.rec.pack === 'skeleton' && (o.tint === 'select' || o.tint === 'target') ? 0.035 : tint.amt;
+        // and a thin vessel or nerve has no surface to speak of: it takes on the colour itself
+        const thin = o.layer === 'arteries' || o.layer === 'veins' || o.layer === 'nerves';
+        org.uTintAmt.value = o.rec.pack === 'skeleton' && (o.tint === 'select' || o.tint === 'target') ? 0.035 : thin && o.tint !== 'hover' ? 0.72 : tint.amt;
         const c = new THREE.Color(tint.color);
         org.uRim.value.set(c.r, c.g, c.b, tint.rim);
         org.uGlow.value = tint.glow;
@@ -1188,6 +1190,12 @@ export class Engine {
       for (let i = step >> 1; i < pos.count && pts.length < samples * 2; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
     }
     if (!pts.length) return 0;
+    const open = this.inTheOpen(target, dir, solid);
+    return pts.filter(open).length / pts.length;
+  }
+
+  /** A test for points on some structures: is nothing in front of them, seen from `dir`? */
+  private inTheOpen(target: Set<string>, dir: THREE.Vector3, solid?: (id: string) => boolean): (p: THREE.Vector3) => boolean {
     const d = dir.clone().normalize();
     const back = d.clone().negate();
     const reach = 4;
@@ -1195,16 +1203,78 @@ export class Engine {
       const sid = m.userData.sid as string;
       return !target.has(sid) && (!solid || solid(sid));
     });
-    let seen = 0;
-    (this.raycaster as any).firstHitOnly = true;
-    this.raycaster.near = 0;
-    this.raycaster.far = reach - 0.003;
-    for (const p of pts) {
+    return (p) => {
+      (this.raycaster as any).firstHitOnly = true;
+      this.raycaster.near = 0;
+      this.raycaster.far = reach - 0.003;
       this.raycaster.set(this._v.copy(p).addScaledVector(d, reach), back);
-      if (!this.raycaster.intersectObjects(cover, false).length) seen++;
-    }
-    this.raycaster.far = Infinity;
-    return seen / pts.length;
+      const free = !this.raycaster.intersectObjects(cover, false).length;
+      this.raycaster.far = Infinity;
+      return free;
+    };
+  }
+
+  /**
+   * Where to look from to see the face of thin areas, such as the ones painted on the bones: about the way they
+   * look, turned and tilted until no bone is in front, yet as upright as can be, since a limb is known best from
+   * the front, the back or the side.
+   */
+  faceOn(ids: Iterable<string>, solid?: (id: string) => boolean): THREE.Vector3 | null {
+    const target = new Set(ids);
+    const spots: { p: THREE.Vector3; n: THREE.Vector3; size: number }[] = [];
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (const id of target)
+      for (const mesh of this.objects.get(id)?.meshes ?? []) {
+        const pos = mesh.geometry.getAttribute('position');
+        const index = mesh.geometry.getIndex();
+        if (!pos || !index) continue;
+        mesh.updateMatrixWorld();
+        const turned = mesh.matrixWorld.determinant() < 0 ? -1 : 1;
+        // about twenty groups of neighbouring triangles, each as one spot of its size
+        const faces = index.count / 3;
+        const each = Math.max(1, Math.ceil(faces / 20));
+        for (let f = 0; f < faces; f += each) {
+          const spot = { p: new THREE.Vector3(), n: new THREE.Vector3(), size: 0 };
+          for (let k = f; k < Math.min(faces, f + each); k++) {
+            a.fromBufferAttribute(pos, index.getX(k * 3)).applyMatrix4(mesh.matrixWorld);
+            b.fromBufferAttribute(pos, index.getX(k * 3 + 1)).applyMatrix4(mesh.matrixWorld);
+            c.fromBufferAttribute(pos, index.getX(k * 3 + 2)).applyMatrix4(mesh.matrixWorld);
+            const n = b.sub(a).cross(c.sub(a)).multiplyScalar(turned);
+            const size = n.length();
+            if (size > spot.size / Math.max(1, k - f)) spot.p.copy(a);
+            spot.n.add(n);
+            spot.size += size;
+          }
+          if (spot.size > 0) {
+            spot.n.normalize();
+            spots.push(spot);
+          }
+        }
+      }
+    if (!spots.length) return null;
+    const all = spots.reduce((s, x) => s + x.size, 0);
+    const mean = spots.reduce((s, x) => s.addScaledVector(x.n, x.size / all), new THREE.Vector3());
+    const one = mean.length() > 0.35; // otherwise they look in different directions
+    const base = one ? mean.normalize() : new THREE.Vector3(0, 0, 1);
+    const up = new THREE.Vector3(0, 1, 0);
+    const tilt = Math.asin(THREE.MathUtils.clamp(base.y, -1, 1));
+    const level = base.clone().setY(0);
+    if (level.length() < 0.2) level.set(0, 0, 1);
+    level.normalize();
+    let best = base;
+    let most = -1;
+    for (const [turn, share] of one ? [[0, 1], [35, 0.95], [-35, 0.95], [70, 0.9], [-70, 0.9]] : [[0, 1], [180, 1], [90, 0.95], [-90, 0.95], [45, 0.85], [-45, 0.85], [135, 0.85], [-135, 0.85]])
+      for (const lift of [0, 25, -25]) {
+        const e = THREE.MathUtils.clamp(tilt + THREE.MathUtils.degToRad(lift), -0.8, 0.8);
+        const dir = level.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(turn)).multiplyScalar(Math.cos(e)).setY(Math.sin(e));
+        const open = this.inTheOpen(target, dir, solid);
+        const seen = spots.reduce((s, x) => { const face = x.n.dot(dir); return face > 0.05 && open(x.p) ? s + (face * x.size) / all : s; }, 0) * share * (1 - 0.55 * Math.abs(Math.sin(e)));
+        if (seen > most + 1e-3) {
+          most = seen;
+          best = dir;
+        }
+      }
+    return best;
   }
 
   private isGhostMesh(obj: THREE.Object3D) {

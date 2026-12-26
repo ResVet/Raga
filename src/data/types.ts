@@ -40,6 +40,8 @@ export interface LandmarkRec {
 export interface AttachmentRec {
   id: string;
   m: string; // muscle concept key
+  /** More muscles that share this area (the common origin of the flexors). */
+  with?: string[];
   kind: 'origin' | 'insertion';
   side: 'l' | 'r';
   bone: string | null;
