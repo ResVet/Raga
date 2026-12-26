@@ -1,13 +1,15 @@
 // Last pass over a solved movement: makes sure that nothing that lies under a muscle comes out through it.
 //
-//   clear job.txt skin.bin track.trk in.sol out.sol [-m]
+//   clear job.txt skin.bin [-m] [-l] up.trk up.sol up.fix [down.trk down.sol down.fix]
 //
 // The solver keeps muscles apart at their nodes, which lie one to two centimetres apart. What the eye sees is
 // the skin between them. Here the surfaces themselves are compared, moved exactly as the app moves them. At
 // rest every surface point of a deep muscle or bone looks outwards along its normal: where it meets the far
 // side of a more superficial muscle it is covered by it. While moving it has to stay covered. Where it does
-// not, the superficial muscle is lifted by the few missing millimetres. With -m nothing is changed, the
-// result is only measured. Muscles are taken from deep to superficial, in the order of the job file.
+// not, the superficial muscle is lifted by the few missing millimetres. All stored positions of a movement are
+// dealt with together, so that a lift grows and fades along the way and never jumps from one to the next.
+// With -m nothing is changed, the result is only measured; -l says that the movement is a closed cycle.
+// Muscles are taken from deep to superficial, in the order of the job file.
 #include "rig.h"
 
 #define MG 1.0f     // wanted cover, mm
@@ -22,11 +24,13 @@ typedef struct {
   int ns, K, nl, rigid, live, bone, thin;
   float step;
   f3 *x, *n, *X; int *fixed, *idx, *link; float *w;
-  f3 *px, *pn; float *m; f3 *U;
+  f3 **px, **pn; float **m; f3 **U, *lo, *hi; // surface, node motions, lifts and extent at every position
+  uint8_t *still; // positions at which it is not to be changed
   int *nb; // eight neighbours on the surface per point
-  Hash h; float lo[3], hi[3], l0[3], h0[3];
+  float l0[3], h0[3];
 } S;
-typedef struct { int a, b, cnt; int8_t *f; float *gap; } Pair; // f: 1 covered at rest, 2 next to covered, -1 lies over it
+static uint8_t (*apart)[256]; // muscles that do not cover each other, from the job file
+typedef struct { int a, b, cnt; int8_t *f; float *gap, *w; } Pair; // f: 1 covered at rest, 2 next to covered, -1 lies over it
 
 static S *g; static int nc, nseg, ng;
 static Pair *P; static int np;
@@ -41,14 +45,15 @@ static void hbuild(Hash *h, const f3 *p, int n, float cell) {
 static void hfree(Hash *h) { free(h->head); free(h->next); h->head = h->next = NULL; }
 
 // Where is the outer side of b seen from a point p that faces along n? Returns the sample, *t the cover (negative: p sticks out).
-static int cover(const S *b, const f3 *bx, const f3 *bn, const Hash *h, const float *p, const float *n, float t0, float t1, float *t) {
+// `slant` is the least cosine between the two directions.
+static int cover(const S *b, const f3 *bx, const f3 *bn, const Hash *h, const float *p, const float *n, float slant, float t0, float t1, float *t) {
   float c[3], r = 0.5f * (t1 - t0) + 2, m = 0.5f * (t0 + t1), lat = 1.15f * b->step + 0.4f; int A[3], B[3], best = -1; float bv = 1e9;
   for (int k = 0; k < 3; k++) {
     c[k] = p[k] + n[k] * m; float e = fabsf(n[k]) * r + lat; int nk = k == 0 ? h->nx : k == 1 ? h->ny : h->nz;
     A[k] = (int)floorf((c[k] - e - h->lo[k]) / h->g); B[k] = (int)floorf((c[k] + e - h->lo[k]) / h->g); if (A[k] < 0) A[k] = 0; if (B[k] >= nk) B[k] = nk - 1; if (A[k] > B[k]) return -1;
   }
   for (int z = A[2]; z <= B[2]; z++) for (int y = A[1]; y <= B[1]; y++) for (int x = A[0]; x <= B[0]; x++) for (int i = h->head[((size_t)z * h->ny + y) * h->nx + x]; i >= 0; i = h->next[i]) {
-    float fa = dot3(bn[i], n); if (fa < 0.35f) continue;
+    float fa = dot3(bn[i], n); if (fa < slant) continue;
     float d[3]; sub3(bx[i], p, d); float al = dot3(d, bn[i]) / fa; // way along n to the plane of this sample
     if (al < t0 || al > t1) continue;
     float s = dot3(d, n), e[3] = {d[0] - s * n[0], d[1] - s * n[1], d[2] - s * n[2]}, l = len3(e); if (l > lat) continue;
@@ -71,47 +76,56 @@ static void neighbours(S *a) {
   hfree(&h);
 }
 
+// from a sample of b along its surface to the one nearest to a point; only where b faces the same way as the point
+static int nearest(const S *b, int s, const float *p, const float *n) {
+  float d = dist3(p, b->x[s]);
+  for (int go = 1, c = 0; go && c < 80; c++) { go = 0; for (int e = 0; e < 8; e++) { int k = b->nb[s * 8 + e]; if (k < 0 || dot3(b->n[k], n) < 0.35f) continue; float l = dist3(p, b->x[k]); if (l < d - 1e-4f) { d = l; s = k; go = 1; } } }
+  return s;
+}
+
 // who covers whom at rest
 static void relations(void) {
   P = malloc((size_t)ng * nc * sizeof(Pair));
   for (int b = 0; b < nc; b++) {
     S *B = g + b; Hash h; hbuild(&h, B->x, B->ns, fmaxf(3, 1.5f * B->step));
     for (int a = 0; a < ng; a++) {
-      S *A = g + a; if ((a < nc && a >= b) || !A->ns) continue; int far = 0; for (int k = 0; k < 3; k++) if (A->l0[k] > B->h0[k] + 25 || B->l0[k] > A->h0[k] + 25) far = 1; if (far) continue;
-      Pair q = {a, b, 0, calloc(A->ns, 1), calloc(A->ns, 4)}; int up = 0, *qu = malloc(A->ns * 4), *from = malloc(A->ns * 4), qn = 0; uint8_t *hop = calloc(A->ns, 1);
+      S *A = g + a; if ((a < nc && (a >= b || apart[b][a])) || !A->ns) continue; int far = 0; for (int k = 0; k < 3; k++) if (A->l0[k] > B->h0[k] + 25 || B->l0[k] > A->h0[k] + 25) far = 1; if (far) continue;
+      Pair q = {a, b, 0, calloc(A->ns, 1), calloc(A->ns, 4), calloc(A->ns, 4)}; int up = 0, *qu = malloc(A->ns * 4), *from = malloc(A->ns * 4), *hit = malloc(A->ns * 4), qn = 0; uint8_t *hop = calloc(A->ns, 1);
       for (int i = 0; i < A->ns; i++) {
         int out = 0; for (int k = 0; k < 3; k++) if (A->x[i][k] < B->l0[k] - FARR || A->x[i][k] > B->h0[k] + FARR) out = 1; if (out) continue;
         float t; int s = -1;
         // look step by step so that the nearest far side is found first
-        for (float t0 = -1.2f; t0 < FARR && s < 0; t0 += 9) s = cover(B, B->x, B->n, &h, A->x[i], A->n[i], t0, t0 + 9, &t);
-        if (s >= 0) { q.f[i] = 1; q.gap[i] = t; q.cnt++; qu[qn++] = i; }
-        else if (cover(B, B->x, B->n, &h, A->x[i], A->n[i], -DEEP, -1.2f, &t) >= 0 || cover(B, B->x, B->n, &h, A->x[i], A->n[i], -FARR, -DEEP, &t) >= 0) { q.f[i] = -1; up++; qu[qn++] = i; }
+        for (float t0 = -1.2f; t0 < FARR && s < 0; t0 += 9) s = cover(B, B->x, B->n, &h, A->x[i], A->n[i], 0.35f, t0, t0 + 9, &t);
+        if (s >= 0) { q.f[i] = 1; q.gap[i] = t; hit[i] = s; q.cnt++; qu[qn++] = i; }
+        else if ((s = cover(B, B->x, B->n, &h, A->x[i], A->n[i], 0.35f, -DEEP, -1.2f, &t)) >= 0 || (s = cover(B, B->x, B->n, &h, A->x[i], A->n[i], 0.35f, -FARR, -DEEP, &t)) >= 0) { q.f[i] = -1; hit[i] = s; up++; qu[qn++] = i; }
       }
       if (q.cnt < 6 || up > 0.6f * q.cnt || (q.cnt * A->step * A->step < 150 && q.cnt < 0.08f * A->ns)) { // edges that only touch do not count
-        free(q.f); free(q.gap); free(qu); free(from); free(hop); continue; }
+        free(q.f); free(q.gap); free(q.w); free(qu); free(from); free(hit); free(hop); continue; }
       int reach = 45 / A->step; if (reach > 60) reach = 60;
       for (int e = 0; e < qn; e++) from[qu[e]] = qu[e];
-      // points beside the covered ones may slide under it: they inherit the relation as long as they face the same way
-      for (int e = 0; e < qn; e++) { int i = qu[e]; if (hop[i] >= reach) continue; for (int k = 0; k < 8; k++) { int j = A->nb[i * 8 + k]; if (j < 0 || q.f[j] || dot3(A->n[j], A->n[from[i]]) < 0.55f) continue; q.f[j] = q.f[i] > 0 ? 2 : -2; q.gap[j] = 99; from[j] = from[i]; hop[j] = hop[i] + 1; qu[qn++] = j; } }
-      free(qu); free(from); free(hop); P[np++] = q;
+      // points beside the covered ones may slide under it: they inherit the relation as long as they face the same way,
+      // and with it the height at which the surface of b would pass if it went on beyond its edge
+      for (int e = 0; e < qn; e++) { int i = qu[e]; if (hop[i] >= reach) continue; for (int k = 0; k < 8; k++) { int j = A->nb[i * 8 + k]; if (j < 0 || q.f[j] || dot3(A->n[j], A->n[from[i]]) < 0.55f) continue; q.f[j] = q.f[i] > 0 ? 2 : -2; hit[j] = nearest(B, hit[i], A->x[j], A->n[j]); float d[3]; sub3(B->x[hit[j]], A->x[j], d); q.gap[j] = dot3(d, B->n[hit[j]]); from[j] = from[i]; hop[j] = hop[i] + 1; qu[qn++] = j; } }
+      for (int e = 0; e < qn; e++) q.w[qu[e]] = 1 - 0.85f * hop[qu[e]] / (reach + 1); // the further away, the less sure
+      free(qu); free(from); free(hit); free(hop); P[np++] = q;
     }
     hfree(&h);
   }
 }
 
-static void pose(S *a, const float *M) { // M: segment matrices of this position, mm
-  a->lo[0] = a->lo[1] = a->lo[2] = 1e9; a->hi[0] = a->hi[1] = a->hi[2] = -1e9;
+static void pose(S *a, int k, const float *M) { // M: segment matrices of this position, mm
+  float *lo = a->lo[k], *hi = a->hi[k]; lo[0] = lo[1] = lo[2] = 1e9; hi[0] = hi[1] = hi[2] = -1e9;
+  if (!a->px[k]) { a->px[k] = malloc(a->ns * 12 + 12); a->pn[k] = malloc(a->ns * 12 + 12); }
   for (int i = 0; i < a->ns; i++) {
     float m[12];
     if (a->rigid >= 0) memcpy(m, M + a->rigid * 12, 48);
-    else { memset(m, 0, 48); for (int k = 0; k < 4; k++) { float w = a->w[i * 4 + k]; if (w <= 0) continue; int j = a->idx[i * 4 + k]; const float *q = a->m + j * 12; for (int e = 0; e < 12; e++) m[e] += w * q[e]; for (int e = 0; e < 3; e++) m[e * 4 + 3] += w * a->U[j][e]; } }
-    xf(m, a->x[i], a->px[i]);
-    const float *n = a->n[i]; float *o = a->pn[i];
+    else { memset(m, 0, 48); for (int e = 0; e < 4; e++) { float w = a->w[i * 4 + e]; if (w <= 0) continue; int j = a->idx[i * 4 + e]; const float *q = a->m[k] + j * 12; for (int c = 0; c < 12; c++) m[c] += w * q[c]; for (int c = 0; c < 3; c++) m[c * 4 + 3] += w * a->U[k][j][c]; } }
+    float *x = a->px[k][i], *o = a->pn[k][i]; const float *n = a->n[i]; xf(m, a->x[i], x);
     o[0] = (m[5] * m[10] - m[6] * m[9]) * n[0] + (m[6] * m[8] - m[4] * m[10]) * n[1] + (m[4] * m[9] - m[5] * m[8]) * n[2];
     o[1] = (m[2] * m[9] - m[1] * m[10]) * n[0] + (m[0] * m[10] - m[2] * m[8]) * n[1] + (m[1] * m[8] - m[0] * m[9]) * n[2];
     o[2] = (m[1] * m[6] - m[2] * m[5]) * n[0] + (m[2] * m[4] - m[0] * m[6]) * n[1] + (m[0] * m[5] - m[1] * m[4]) * n[2];
     norm3(o);
-    for (int k = 0; k < 3; k++) { if (a->px[i][k] < a->lo[k]) a->lo[k] = a->px[i][k]; if (a->px[i][k] > a->hi[k]) a->hi[k] = a->px[i][k]; }
+    for (int c = 0; c < 3; c++) { if (x[c] < lo[c]) lo[c] = x[c]; if (x[c] > hi[c]) hi[c] = x[c]; }
   }
 }
 
@@ -173,13 +187,45 @@ static void outward_only(void) {
 
 typedef struct { int a, b; float area, deep, left, dleft; } Tab;
 static int cmpT(const void *a, const void *b) { float x = ((const Tab *)a)->left, y = ((const Tab *)b)->left; return x < y ? 1 : x > y ? -1 : 0; }
+static Tab *T;
+
+// What comes out through muscle b at position k? Adds the push on every node of b to D, weighted, and the weights to W.
+static float look(int b, int k, int first, int last, float *W, f3 *D) {
+  S *B = g + b; Hash h; hbuild(&h, B->px[k], B->ns, fmaxf(3, 1.5f * B->step)); float area = 0;
+  for (int p = 0; p < np; p++) {
+    Pair *q = P + p; if (q->b != b) continue; S *A = g + q->a; if (!A->live || (A->rigid >= 0 && A->rigid == B->rigid)) continue;
+    int far = 0; for (int e = 0; e < 3; e++) if (A->lo[k][e] > B->hi[k][e] + 3 || B->lo[k][e] > A->hi[k][e] + 3) far = 1; if (far) continue;
+    float ar = 0, dp = 0;
+    for (int i = 0; i < A->ns; i++) {
+      if (q->f[i] <= 0) continue; const float *x = A->px[k][i], *n = A->pn[k][i];
+      int out = 0; for (int e = 0; e < 3; e++) if (x[e] < B->lo[k][e] - 3 || x[e] > B->hi[k][e] + 3) out = 1; if (out) continue;
+      float want = fminf(q->gap[i], MG), t, t2; if (want < -1) continue;
+      int s = cover(B, B->px[k], B->pn[k], &h, x, n, q->f[i] == 1 ? 0.35f : 0.65f, B->thin ? -THIN : -DEEP, want, &t); if (s < 0) continue; // a point beside b is not to be pushed by its flank
+      if (cover(B, B->px[k], B->pn[k], &h, x, n, 0.35f, want, FARR + 6, &t2) >= 0) continue; // another layer covers it
+      if (t < want - 1.0f) { ar += A->step * A->step; dp = fmaxf(dp, want - t); }
+      for (int e = 0; e < 4 && W; e++) { float w = B->w[s * 4 + e]; int j = B->idx[s * 4 + e]; if (w <= 0 || B->fixed[j]) continue; w *= w * q->w[i]; W[j] += w; for (int c = 0; c < 3; c++) D[j][c] += w * (want - t) * B->pn[k][s][c]; }
+    }
+    if (first) { T[p].area += ar; T[p].deep = fmaxf(T[p].deep, dp); } if (last) { T[p].left += ar; T[p].dleft = fmaxf(T[p].dleft, dp); } area += ar;
+  }
+  hfree(&h); return area;
+}
+
+typedef struct { float *M; int nk, *keys, ns; float **sol; int *rigid; } Part;
+static Part part(const char *trk, const char *so) {
+  Part q = {0}; FILE *f = fo(trk, "rb"); int nstep = rdi(f); q.ns = rdi(f); q.nk = rdi(f); q.keys = rdn(f, q.nk * 4); q.M = rdn(f, (size_t)nstep * q.ns * 48); fclose(f);
+  for (size_t i = 0; i < (size_t)nstep * q.ns; i++) for (int k = 3; k < 12; k += 4) q.M[i * 12 + k] *= 1000;
+  f = fo(so, "rb"); if (rdi(f) != nc || rdi(f) != q.nk) { fprintf(stderr, "solution does not fit\n"); exit(2); }
+  q.sol = calloc(nc, sizeof(float *)); q.rigid = calloc(nc, 4);
+  for (int i = 0; i < nc; i++) { q.rigid[i] = rdi(f); if (q.rigid[i] == -1) { size_t n = (size_t)g[i].K * q.nk * 12; q.sol[i] = rdn(f, n * 4); for (size_t k = 3; k < n; k += 4) q.sol[i][k] *= 1000; } }
+  fclose(f); return q;
+}
 
 int main(int argc, char **argv) {
   if (argc < 6) return 1;
-  int measure = argc > 6 && !strcmp(argv[6], "-m"), IT = measure ? 0 : 14;
+  int at = 3, measure = 0, loop = 0; for (; at < argc && argv[at][0] == '-'; at++) { if (argv[at][1] == 'm') measure = 1; if (argv[at][1] == 'l') loop = 1; }
   FILE *f = fo(argv[1], "r"); char line[4096]; int thin[256] = {0};
-  char (*names)[80] = calloc(256, 80); int nn = 0, on = 0;
-  while (fgets(line, sizeof line, f)) { if (!strncmp(line, "clusters", 8)) { on = 1; continue; } if (on && nn < 256) { const char *t = strstr(line, " touch "); thin[nn] = t && atoi(t + 7) == 0; sscanf(line, "%79s", names[nn++]); } }
+  char (*names)[80] = calloc(256, 80); apart = calloc(256, 256); int nn = 0, on = 0;
+  while (fgets(line, sizeof line, f)) { if (!strncmp(line, "clusters", 8)) { on = 1; continue; } if (on && nn < 256) { const char *t = strstr(line, " touch "); thin[nn] = t && atoi(t + 7) == 0; sscanf(line, "%79s", names[nn]); t = strstr(line, " skip "); int n = 0, v, o; if (t && sscanf(t + 6, "%d%n", &n, &o) == 1) for (t += 6 + o; n-- && sscanf(t, "%d%n", &v, &o) == 1; t += o) if (v >= 0) apart[nn][v] = 1; nn++; } }
   fclose(f);
   f = fo(argv[2], "rb"); nc = rdi(f); g = calloc(nc + 200, sizeof(S));
   for (int i = 0; i < nc; i++) {
@@ -192,71 +238,61 @@ int main(int argc, char **argv) {
   fclose(f);
   for (int i = 0; i < ng; i++) for (int j = 0; j < g[i].ns; j++) for (int k = 0; k < 3; k++) g[i].x[j][k] *= 1000;
   outward_only();
+  // the stored positions in the order of the movement: the way down backwards, then the way up
+  Part U = part(argv[at], argv[at + 1]), V = {0}; if (argc > at + 3) V = part(argv[at + 3], argv[at + 4]);
+  int nk = U.nk + V.nk; const float **M = calloc(nk, sizeof(float *)); int *rest = calloc(nk, 4);
+  for (int k = 0; k < nk; k++) { const Part *q = k < V.nk ? &V : &U; int e = k < V.nk ? V.nk - 1 - k : k - V.nk; M[k] = q->M + (size_t)q->keys[e] * q->ns * 12; float d = 0; for (int i = 0; i < q->ns * 12; i++) d = fmaxf(d, fabsf(M[k][i] - (i % 12 % 5 == 0))); rest[k] = d < 1e-3f; }
   for (int i = 0; i < ng; i++) {
     S *a = g + i; for (int k = 0; k < 3; k++) { a->l0[k] = 1e9; a->h0[k] = -1e9; }
     for (int j = 0; j < a->ns; j++) for (int k = 0; k < 3; k++) { if (a->x[j][k] < a->l0[k]) a->l0[k] = a->x[j][k]; if (a->x[j][k] > a->h0[k]) a->h0[k] = a->x[j][k]; }
-    a->px = malloc(a->ns * 12 + 12); a->pn = malloc(a->ns * 12 + 12); a->U = calloc(a->K + 1, 12); neighbours(a);
-  }
-  relations();
-  f = fo(argv[3], "rb"); int nstep = rdi(f), ns2 = rdi(f), nkey = rdi(f), *keys = rdn(f, nkey * 4); float *M = rdn(f, (size_t)nstep * ns2 * 48); fclose(f);
-  for (size_t i = 0; i < (size_t)nstep * ns2; i++) for (int k = 3; k < 12; k += 4) M[i * 12 + k] *= 1000;
-  f = fo(argv[4], "rb"); if (rdi(f) != nc || rdi(f) != nkey) { fprintf(stderr, "solution does not fit\n"); return 2; }
-  float **sol = calloc(nc, sizeof(float *));
-  for (int i = 0; i < nc; i++) { g[i].rigid = rdi(f); if (g[i].rigid == -1) { size_t n = (size_t)g[i].K * nkey * 12; sol[i] = rdn(f, n * 4); for (size_t k = 3; k < n; k += 4) sol[i][k] *= 1000; } }
-  fclose(f);
-  const char *why = getenv("RIG_WHY"); // RIG_WHY=deep clear ... -m superficial position: list the points
-  Tab *T = calloc(np, sizeof(Tab)); for (int p = 0; p < np; p++) { T[p].a = P[p].a; T[p].b = P[p].b; }
-  float before = 0, after = 0, lift = 0, *la = calloc(np, 4), *ld = calloc(np, 4);
-  for (int k = 0; k < nkey; k++) {
-    const float *Mk = M + (size_t)keys[k] * ns2 * 12; float b0 = 0, a0 = 0;
-    for (int i = 0; i < ng; i++) {
-      S *a = g + i; a->live = a->ns && (a->bone || a->rigid != -2); if (!a->live) continue;
-      if (a->bone) { pose(a, Mk); continue; }
-      if (sol[i]) a->m = sol[i] + (size_t)k * a->K * 12;
+    neighbours(a); a->px = calloc(nk, sizeof(f3 *)); a->pn = calloc(nk, sizeof(f3 *)); a->lo = calloc(nk, 12); a->hi = calloc(nk, 12); a->m = calloc(nk, sizeof(float *)); a->U = calloc(nk, sizeof(f3 *));
+    if (a->bone) continue; a->rigid = V.nk && V.rigid[i] != U.rigid[i] ? -1 : U.rigid[i]; a->still = calloc(nk, 1); if (a->rigid != -1) continue;
+    for (int k = 0; k < nk; k++) {
+      const Part *q = k < V.nk ? &V : &U; int e = k < V.nk ? V.nk - 1 - k : k - V.nk; a->U[k] = calloc(a->K, 12); a->still[k] = rest[k];
+      if (q->rigid[i] == -1) { a->m[k] = q->sol[i] + (size_t)e * a->K * 12; continue; }
+      a->still[k] = 1; a->m[k] = malloc(a->K * 48); for (int j = 0; j < a->K; j++) memcpy(a->m[k] + j * 12, M[k] + q->rigid[i] * 12, 48); // one direction moves it as one with a bone
     }
-    for (int b = 0; b < nc; b++) {
-      S *B = g + b; if (!B->live) continue; int soft = B->rigid == -1 && IT > 0;
-      float *W = calloc(B->K, 4); f3 *D = calloc(B->K, 12), *V = calloc(B->K, 12); int *deg = calloc(B->K, 4);
-      for (int it = 0;; it++) {
-        pose(B, Mk); hbuild(&B->h, B->px, B->ns, fmaxf(3, 1.5f * B->step)); memset(W, 0, B->K * 4); memset(D, 0, B->K * 12); float area = 0; int bad = 0;
-        for (int p = 0; p < np; p++) {
-          Pair *q = P + p; if (q->b != b || !g[q->a].live) continue; la[p] = ld[p] = 0; S *A = g + q->a;
-          if (A->rigid >= 0 && A->rigid == B->rigid) continue;
-          int far = 0; for (int e = 0; e < 3; e++) if (A->lo[e] > B->hi[e] + 3 || B->lo[e] > A->hi[e] + 3) far = 1; if (far) continue;
-          float ar = 0, dp = 0;
-          for (int i = 0; i < A->ns; i++) {
-            if (q->f[i] <= 0) continue; int out = 0; for (int e = 0; e < 3; e++) if (A->px[i][e] < B->lo[e] - 3 || A->px[i][e] > B->hi[e] + 3) out = 1; if (out) continue;
-            float want = fminf(q->gap[i], MG), t; if (want < -1) continue;
-            int s = cover(B, B->px, B->pn, &B->h, A->px[i], A->pn[i], B->thin ? -THIN : -DEEP, want, &t); if (s < 0) continue;
-            float t2; if (cover(B, B->px, B->pn, &B->h, A->px[i], A->pn[i], want, FARR + 6, &t2) >= 0) continue; // another layer covers it
-            if (why && t < want - 1.0f && !strcmp(why, A->name) && strstr(argv[7], B->name) && it == 0 && k == atoi(argv[8])) printf("P %d f %d gap %.1f t %.1f at %.0f %.0f %.0f n %.2f %.2f %.2f rest %.0f %.0f %.0f hit %.0f %.0f %.0f n %.2f %.2f %.2f\n", i, q->f[i], q->gap[i], t, A->px[i][0], A->px[i][1], A->px[i][2], A->pn[i][0], A->pn[i][1], A->pn[i][2], A->x[i][0], A->x[i][1], A->x[i][2], B->px[s][0], B->px[s][1], B->px[s][2], B->pn[s][0], B->pn[s][1], B->pn[s][2]);
-            if (t < want - 1.0f) { float e = A->step * A->step; ar += e; dp = fmaxf(dp, want - t); }
-            if (!soft) continue;
-            for (int e = 0; e < 4; e++) { float w = B->w[s * 4 + e]; int j = B->idx[s * 4 + e]; if (w <= 0 || B->fixed[j]) continue; w *= w; W[j] += w; for (int c = 0; c < 3; c++) D[j][c] += w * (want - t) * B->pn[s][c]; } bad++;
-          }
-          area += ar; if (it == 0) { T[p].area += ar; T[p].deep = fmaxf(T[p].deep, dp); } la[p] = ar; ld[p] = dp;
-        }
-        hfree(&B->h);
-        if (it == 0) b0 += area;
-        if (!soft || it >= IT || !bad) { a0 += area; for (int p = 0; p < np; p++) if (P[p].b == b) { T[p].left += la[p]; T[p].dleft = fmaxf(T[p].dleft, ld[p]); } break; }
-        for (int j = 0; j < B->K; j++) if (W[j] > 0) { float d[3] = {D[j][0] / W[j], D[j][1] / W[j], D[j][2] / W[j]}, l = len3(d), c0 = l > 5 ? 5 / l : 1; for (int c = 0; c < 3; c++) B->U[j][c] += c0 * d[c]; l = len3(B->U[j]); if (l > LIFT(B)) for (int c = 0; c < 3; c++) B->U[j][c] *= LIFT(B) / l; }
-        if (it < IT - 4) {
-          memset(V, 0, B->K * 12); memset(deg, 0, B->K * 4);
-          for (int l = 0; l < B->nl; l++) { int i = B->link[l * 2], j = B->link[l * 2 + 1]; for (int c = 0; c < 3; c++) { V[i][c] += B->U[j][c]; V[j][c] += B->U[i][c]; } deg[i]++; deg[j]++; }
-          for (int j = 0; j < B->K; j++) if (deg[j] && !B->fixed[j]) for (int c = 0; c < 3; c++) B->U[j][c] += 0.3f * (V[j][c] / deg[j] - B->U[j][c]);
+  }
+  relations(); T = calloc(np, sizeof(Tab)); for (int p = 0; p < np; p++) { T[p].a = P[p].a; T[p].b = P[p].b; }
+  for (int i = nc; i < ng; i++) { g[i].live = g[i].ns > 0; for (int k = 0; k < nk && g[i].live; k++) pose(g + i, k, M[k]); }
+  float before = 0, after = 0, lift = 0, jump = 0; char jn[80] = "";
+  const float LS = 0.1f, LT = 0.3f, L0 = 0.015f; // held back by the neighbours, by the positions before and after, and by its own place
+  for (int b = 0; b < nc; b++) {
+    S *B = g + b; int K = B->K; B->live = B->ns && B->rigid != -2; if (!B->live) continue; for (int k = 0; k < nk; k++) pose(B, k, M[k]);
+    int soft = B->rigid == -1 && !measure, IT = soft ? 12 : 0; float *W = calloc((size_t)nk * K, 4); f3 *D = calloc((size_t)nk * K, 12), *O = calloc((size_t)nk * K, 12);
+    int *st = calloc(K + 2, 4), *to = malloc(B->nl * 8 + 4);
+    for (int r = 0; r < 2; r++) { for (int l = 0; l < B->nl; l++) for (int e = 0; e < 2; e++) { int i = B->link[l * 2 + e], j = B->link[l * 2 + 1 - e]; if (!r) st[i + 2]++; else to[st[i + 1]++] = j; } if (!r) for (int j = 2; j < K + 2; j++) st[j] += st[j - 1]; }
+    for (int it = 0;; it++) {
+      memset(W, 0, (size_t)nk * K * 4); memset(D, 0, (size_t)nk * K * 12); float area = 0;
+      for (int k = 0; k < nk; k++) area += look(b, k, it == 0, it == IT, soft && !B->still[k] ? W + k * K : NULL, D + k * K);
+      if (it == 0) before += area; if (it == IT) { after += area; break; }
+      for (int k = 0; k < nk; k++) for (int j = 0; j < K; j++) { float *d = D[k * K + j], w = W[k * K + j]; memcpy(O[k * K + j], B->U[k][j], 12); if (w <= 0) continue; float l = len3(d) / w, c = l > 5 ? 5 / l / w : 1 / w; for (int e = 0; e < 3; e++) O[k * K + j][e] += c * d[e]; } // where the points want it to be
+      for (int s = 0; s < 10; s++) for (int k = 0; k < nk; k++) {
+        if (B->still[k]) continue; int a = k - 1, z = k + 1; if (loop) { if (a < 0) a = nk - 2; if (z >= nk) z = 1; }
+        for (int j = 0; j < K; j++) {
+          if (B->fixed[j]) continue; float w = W[k * K + j], c = w / (w + 0.5f), den = c + L0, u[3]; for (int e = 0; e < 3; e++) u[e] = c * O[k * K + j][e];
+          int n = st[j + 1] - st[j]; if (n) { den += LS; for (int q = st[j]; q < st[j + 1]; q++) for (int e = 0; e < 3; e++) u[e] += LS / n * B->U[k][to[q]][e]; }
+          if (a >= 0) { den += LT; for (int e = 0; e < 3; e++) u[e] += LT * B->U[a][j][e]; } if (z < nk) { den += LT; for (int e = 0; e < 3; e++) u[e] += LT * B->U[z][j][e]; }
+          float l = len3(u) / den, f2 = (l > LIFT(B) ? LIFT(B) / l : 1) / den; for (int e = 0; e < 3; e++) B->U[k][j][e] = f2 * u[e];
         }
       }
-      free(W); free(D); free(V); free(deg);
-      if (soft) for (int j = 0; j < B->K; j++) { lift = fmaxf(lift, len3(B->U[j])); for (int c = 0; c < 3; c++) B->m[j * 12 + c * 4 + 3] += B->U[j][c]; memset(B->U[j], 0, 12); }
+      for (int k = 0; k < nk; k++) if (!B->still[k]) pose(B, k, M[k]);
     }
-    before += b0; after += a0; if (getenv("RIG_DEBUG")) printf("  position %d: %.0f, then %.0f\n", k, b0, a0);
+    if (soft && getenv("RIG_DEBUG")) for (int k = 0; k < nk; k++) { float m = 0; int q = 0; for (int j = 0; j < K; j++) if (len3(B->U[k][j]) > m) { m = len3(B->U[k][j]); q = j; } if (m > 8) printf("  %s position %d node %d (%.0f %.0f %.0f) lifted %.1f %.1f %.1f\n", B->name, k, q, B->X[q][0], B->X[q][1], B->X[q][2], B->U[k][q][0], B->U[k][q][1], B->U[k][q][2]); }
+    if (soft) for (int k = 0; k < nk; k++) for (int j = 0; j < K; j++) {
+      lift = fmaxf(lift, len3(B->U[k][j])); if (k && k < nk - 1) { float d[3]; for (int e = 0; e < 3; e++) d[e] = B->U[k - 1][j][e] - 2 * B->U[k][j][e] + B->U[k + 1][j][e]; if (len3(d) > jump) { jump = len3(d); strcpy(jn, B->name); } }
+    }
+    if (soft) for (int k = 0; k < nk; k++) for (int j = 0; j < K; j++) for (int e = 0; e < 3; e++) B->m[k][j * 12 + e * 4 + 3] += B->U[k][j][e];
+    free(W); free(D); free(O); free(st); free(to);
   }
-  printf("through %.0f mm2 per position%s", before / nkey, measure ? "" : ""); if (!measure) printf(", now %.0f, largest lift %.1f mm", after / nkey, lift); printf("\n");
+  printf("through %.0f mm2 per position", before / nk); if (!measure) printf(", now %.0f, largest lift %.1f mm, least even %.1f mm (%s)", after / nk, lift, jump, jn); printf("\n");
   qsort(T, np, sizeof(Tab), cmpT);
-  for (int p = 0; p < np && p < 10 && T[p].left / nkey > 5; p++) printf("   %-30s through %-30s %5.0f mm2 to %4.1f mm, now %5.0f to %4.1f\n", g[T[p].a].name, g[T[p].b].name, T[p].area / nkey, T[p].deep, T[p].left / nkey, T[p].dleft);
+  for (int p = 0; p < np && p < 12 && T[p].left / nk > 5; p++) printf("   %-30s through %-30s %5.0f mm2 to %4.1f mm, now %5.0f to %4.1f\n", g[T[p].a].name, g[T[p].b].name, T[p].area / nk, T[p].deep, T[p].left / nk, T[p].dleft);
   if (measure) return 0;
-  f = fo(argv[5], "wb"); wri(f, nc); wri(f, nkey);
-  for (int i = 0; i < nc; i++) { wri(f, g[i].rigid); if (g[i].rigid == -1) { size_t n = (size_t)g[i].K * nkey * 12; for (size_t k = 3; k < n; k += 4) sol[i][k] /= 1000; wr(f, sol[i], n * 4); } }
-  fclose(f);
+  for (int e = 0; e < 2; e++) {
+    Part *q = e ? &V : &U; if (!q->nk) continue; f = fo(argv[at + 2 + 3 * e], "wb"); wri(f, nc); wri(f, q->nk);
+    for (int i = 0; i < nc; i++) { wri(f, q->rigid[i]); if (q->rigid[i] == -1) { size_t n = (size_t)g[i].K * q->nk * 12; for (size_t k = 3; k < n; k += 4) q->sol[i][k] /= 1000; wr(f, q->sol[i], n * 4); } }
+    fclose(f);
+  }
   return 0;
 }

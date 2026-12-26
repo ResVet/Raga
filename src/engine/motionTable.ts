@@ -244,7 +244,7 @@ export const MOVEMENTS: MovementDef[] = [
     prime: LAT_ROT_HIP, assist: ['gluteus-maximus-muscle', 'sartorius-muscle'], anta: ['gluteus-minimus-muscle', 'tensor-fasciae-latae'], name: N('Rotatio lateralis', 'Lateral rotation', 'Rotasi lateral') },
   { joint: 'hip', movement: 'tailor', track: 'hp-tailor', from: 0, to: 50, show: [deg('hip.flex', 0, 'flex'), deg('hip.abd', 0, 'abd'), deg('kn.flex', 0, 'genu')], view: [-0.6, 0.2, 1],
     prime: ['sartorius-muscle'], assist: [...ILIOPSOAS, 'gracilis-muscle'], anta: ['adductor-magnus'], name: N('Positio sartorii', "Tailor's position", 'Posisi bersila') },
-  { joint: 'knee', movement: 'flexion', track: 'kn-flex', from: 0, to: 138, show: [deg('kn.flex')], view: [-1, 0.05, -0.7],
+  { joint: 'knee', movement: 'flexion', track: 'kn-flex', from: 0, to: 135, show: [deg('kn.flex')], view: [-1, 0.05, -0.7],
     prime: HAM, assist: ['gracilis-muscle', 'sartorius-muscle', ...GASTRO, 'popliteus-muscle'], anta: QUAD, name: N('Flexio', 'Flexion', 'Fleksi') },
   { joint: 'knee', movement: 'extension', track: 'kn-flex', from: 110, to: 0, show: [deg('kn.flex')], view: [-1, 0.05, 0.75],
     prime: QUAD, assist: ['tensor-fasciae-latae'], anta: [...HAM, ...GASTRO], name: N('Extensio', 'Extension', 'Ekstensi') },

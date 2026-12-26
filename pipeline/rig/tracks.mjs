@@ -47,8 +47,8 @@ for (const t of TRACKS) {
   const parts = [];
   const walk = (list, name) => {
     const poses = [{}], keys = [];
-    let last = {};
-    const go = (p, key) => { const n = Math.max(1, Math.ceil(span(last, p) / MAX)); for (let i = 1; i <= n; i++) poses.push(mix(last, p, i / n)); last = p; if (key) keys.push(poses.length - 1); };
+    let last = {}; // a first position that is the anatomical one takes no step
+    const go = (p, key) => { const n = Math.ceil(span(last, p) / MAX - 1e-9); for (let i = 1; i <= n; i++) poses.push(mix(last, p, i / n)); last = p; if (key) keys.push(poses.length - 1); };
     for (const p of t.from ?? []) go(p, false);
     for (const p of list) go(p, true);
     write(path.join(dir, `${t.id}.${name}.trk`), poses, keys);
@@ -56,6 +56,6 @@ for (const t of TRACKS) {
   };
   walk(ks.slice(z), 'up');
   if (z > 0) walk(ks.slice(0, z).reverse(), 'down');
-  fs.writeFileSync(path.join(dir, `${t.id}.json`), JSON.stringify({ id: t.id, keys: t.keys, zero: z, parts }));
+  fs.writeFileSync(path.join(dir, `${t.id}.json`), JSON.stringify({ id: t.id, keys: t.keys, zero: z, loop: !!t.loop, parts }));
   console.log(t.id, 'zero key', z, JSON.stringify(parts));
 }

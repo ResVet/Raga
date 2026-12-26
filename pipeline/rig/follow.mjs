@@ -27,6 +27,7 @@ const kinds = {
   joints: { lig: 1, h: [0.007, 0.012], even: 1 },
   cartilage: { lig: 1, h: [0.013, 0.013], even: 3 },
   muscle: { lig: 1, h: [0.008, 0.016], even: 3 },
+  mouth: { lig: 2, h: [0.005, 0.008], even: 1 },
   sheath: { lig: 0, h: [0.008, 0.014], even: 2 },
   fascia: { lig: 0, h: [0.011, 0.024], even: 4, one: 1 },
   vessels: { lig: 0, h: [0.009, 0.019], even: 4, one: 1 },
@@ -39,6 +40,7 @@ const kindOf = (s) => {
   if (s.pack === 'skeleton') return 'cartilage';
   if (s.pack !== 'muscles') return s.pack;
   if (FASCIA.test(sideless(s.id))) return 'fascia';
+  if (/oris|zygomaticus|labii|risorius|mentalis|septi-nasi/.test(s.id)) return 'mouth';
   return /bursa|sheath/.test(s.id) ? 'sheath' : 'muscle';
 };
 const groups = new Map();
@@ -55,7 +57,7 @@ const geo = (name) => {
 };
 const list = [...groups.values()], parts = [];
 const I = (...v) => parts.push(Buffer.from(Int32Array.from(v).buffer));
-I(list.length);
+I(list.length, segs.indexOf('skull'), segs.indexOf('mandible'));
 for (const g of list) {
   const { idx, bin } = geo(g.pack);
   g.m = g.m.filter((id) => idx.has(id));

@@ -13,8 +13,8 @@
 typedef struct { int nx, ny, nz; float lo[3], hi[3], vx; int16_t *d; float c[3], r; int np; f3 *p; } Sdf;
 typedef struct {
   char name[80];
-  int n, ne, sheet, npull, pull[48], hull, nohit, ride, limb, touch, rigid, side;
-  float tension, tstiff, smooth, fascia;
+  int n, ne, sheet, npull, pull[48], nskip, skip[16], hull, nohit, ride, limb, touch, rigid, side;
+  float tension, tstiff, smooth, fascia, loose[2], kink;
   f3 *X, *Nn, *Nx, *Out, *fib, *nrm, *bi;
   float *vol, *tf, *half, *off, *two, *flat, *bd, *aw, *au, *wd, *h, *u;
   int *aA, *aB, *aC;
@@ -218,12 +218,16 @@ static void target(const Cl *cs, const Cl *c, int step, int i, float *t) {
 }
 
 // ways along the fibres from origin to insertion; the change of their length is what the fleshy part has to take up
-typedef struct { int n, *st, *id, *it; float *l0, *lb; int max; } Paths;
-#define SMOOTH 22.f // kinks shorter than about twice this (mm) do not count as length
-static float path_len(const f3 *x, const int *id, int m, int it, f3 *w) {
-  for (int k = 0; k < m; k++) memcpy(w[k], x[id[k]], 12);
-  for (int s = 0; s < it; s++) { float a[3]; memcpy(a, w[0], 12); for (int k = 1; k < m - 1; k++) { float t[3]; for (int c = 0; c < 3; c++) { t[c] = w[k][c]; w[k][c] = 0.5f * t[c] + 0.25f * (a[c] + w[k + 1][c]); } memcpy(a, t, 12); } }
-  float l = 0; for (int k = 1; k < m; k++) l += dist3(w[k], w[k - 1]);
+typedef struct { int n, *st, *id; float *l0, *lb, *k; int max; } Paths;
+// The way is smoothed first: kinks shorter than about twice the `kink` of the muscle (mm) do not count as length, or a
+// slack muscle would keep its folds. `k` is that width squared, in steps between nodes. w has room for two ways.
+static float path_len(const f3 *x, const int *id, int m, float k, f3 *w) {
+  float *c = (float *)(w + m), a = 0.25f * k; for (int e = 0; e < m; e++) memcpy(w[e], x[id[e]], 12);
+  for (int r = 0; r < 2 && a > 0; r++) { // (1 + 2a) w[e] - a (w[e - 1] + w[e + 1]) = old w[e], the ends stay
+    c[0] = 0; for (int e = 1; e < m - 1; e++) { float q = 1 / (1 + 2 * a - a * c[e - 1]); c[e] = a * q; for (int z = 0; z < 3; z++) w[e][z] = (w[e][z] + a * w[e - 1][z]) * q; }
+    for (int e = m - 2; e > 0; e--) for (int z = 0; z < 3; z++) w[e][z] += c[e] * w[e + 1][z];
+  }
+  float l = 0; for (int e = 1; e < m; e++) l += dist3(w[e], w[e - 1]);
   return l;
 }
 // the neighbour each node hands on to along the fibres, towards the insertion and towards the origin
@@ -235,23 +239,25 @@ static void neighbours(const Cl *c, int *up, int *dn) {
   }
 }
 static Paths paths(const Cl *c) {
-  int n = c->n, want = n < 320 ? n : 320, cap = 0; Paths P = {0}; P.st = calloc(want + 1, 4); P.l0 = calloc(want, 4); P.lb = calloc(want, 4); P.it = calloc(want, 4);
+  int n = c->n, want = n < 320 ? n : 320, cap = 0; Paths P = {0}; P.st = calloc(want + 1, 4); P.l0 = calloc(want, 4); P.lb = calloc(want, 4); P.k = calloc(want, 4);
   int *up = malloc(n * 4), *dn = malloc(n * 4); uint8_t *used = calloc(n, 1); neighbours(c, up, dn);
   int tmp[2000];
   for (int q = 0; q < want; q++) {
     int s0 = (int)((q + 0.5) * n / want), a = 1000, b = 1000; tmp[1000] = s0;
     #define FIXED(i) (c->au[i] >= 0)
-    if (!(FIXED(s0) && c->au[s0] < 0.5f)) for (int i = s0; a > 1 && dn[i] >= 0;) { i = dn[i]; tmp[--a] = i; if (FIXED(i)) break; }
-    if (!(FIXED(s0) && c->au[s0] >= 0.5f)) for (int i = s0; b < 1998 && up[i] >= 0;) { i = up[i]; tmp[++b] = i; if (FIXED(i)) break; }
+    #define HELD(i) (c->aA[i] >= 0 || c->aC[i] >= 0) // a sling divides the muscle: each belly takes up its own change
+    if (HELD(s0) && !FIXED(s0)) continue;
+    if (!(FIXED(s0) && c->au[s0] < 0.5f)) for (int i = s0; a > 1 && dn[i] >= 0;) { i = dn[i]; tmp[--a] = i; if (HELD(i)) break; }
+    if (!(FIXED(s0) && c->au[s0] >= 0.5f)) for (int i = s0; b < 1998 && up[i] >= 0;) { i = up[i]; tmp[++b] = i; if (HELD(i)) break; }
     int m = b - a + 1; if (m < 3) continue;
     float lb = 0, l = 0; for (int k = a; k < b; k++) { float e = dist3(c->X[tmp[k]], c->X[tmp[k + 1]]); l += e; lb += e * (1 - 0.5f * (c->tf[tmp[k]] + c->tf[tmp[k + 1]])); }
     if (lb < 0.12f * l) continue;
     if (P.st[P.n] + m > cap) { cap = (cap + m) * 2; P.id = realloc(P.id, cap * 4); }
     memcpy(P.id + P.st[P.n], tmp + a, m * 4); P.lb[P.n] = lb; if (m > P.max) P.max = m;
-    float h = l / (m - 1); int it = (int)(2 * (SMOOTH / h) * (SMOOTH / h) + 0.5f); P.it[P.n] = it < 1 ? 1 : it > 160 ? 160 : it;
+    float h = l / (m - 1); P.k[P.n] = (c->kink / h) * (c->kink / h);
     P.st[P.n + 1] = P.st[P.n] + m; P.n++;
   }
-  f3 *w = malloc((P.max + 1) * sizeof(f3)); for (int p = 0; p < P.n; p++) P.l0[p] = path_len(c->X, P.id + P.st[p], P.st[p + 1] - P.st[p], P.it[p], w);
+  f3 *w = malloc((P.max + 1) * 2 * sizeof(f3)); for (int p = 0; p < P.n; p++) P.l0[p] = path_len(c->X, P.id + P.st[p], P.st[p + 1] - P.st[p], P.k[p], w);
   free(w); free(up); free(dn); free(used);
   return P;
 }
@@ -369,7 +375,7 @@ static void place_free(Placed *P, int n) { for (int k = 0; k < P->n; k++) { free
 // switches for finding out what causes a fault: RIG_OFF="contact sheath fascia update"
 static int off(const char *what) { const char *e = getenv("RIG_OFF"); return e && strstr(e, what); }
 
-typedef struct { float maxPen, stretch, comp, jerk, ms; } Stat;
+typedef struct { float maxPen, stretch, comp, jerk, slack; int at; } Stat; // jerk: beside the bones it lies on; slack: length lost in folds
 
 // the up to four bone segments a node lies beside, with weights that fall off quickly with the distance
 static void beside(const Cl *c, int *ps, float *pw4) {
@@ -397,6 +403,27 @@ static void ride_along(Cl *c) {
     float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; memcpy(c->Fs + ((size_t)t * n + i) * 9, I, 36);
   }
   free(ps); free(w); free(W); free(V);
+}
+
+// Where contacts change from one step to the next a tendon can hop to and fro. Beside the bones that carry it the way of
+// every node is evened out over the steps before and after; the anatomical position stays as it is.
+static void even(Cl *c, const int *ps, const float *pw, const uint8_t *fx, Stat *sta) {
+  int n = c->n; f3 *q = malloc(nstep * sizeof(f3)), *r = malloc(nstep * sizeof(f3)); float *A = malloc(nstep * 72), *B = malloc(nstep * 72);
+  for (int i = 0; i < n; i++) {
+    for (int t = 0; t < nstep; t++) {
+      memset(q[t], 0, 12); float y[3]; for (int k = 0; k < 4; k++) { float w = pw[i * 4 + k]; int s = ps[i * 4 + k]; if (s < 0 || w < 1e-4f) continue; xf(seg(t, s), c->X[i], y); for (int e = 0; e < 3; e++) q[t][e] += w * y[e]; }
+      for (int e = 0; e < 3; e++) r[t][e] = c->xs[(size_t)t * n + i][e] - q[t][e]; memcpy(A + t * 18, c->Rs + ((size_t)t * n + i) * 9, 36); memcpy(A + t * 18 + 9, c->Fs + ((size_t)t * n + i) * 9, 36);
+    }
+    for (int it = 0; it < 3 && !fx[i]; it++) {
+      float p[3]; memcpy(p, r[0], 12); for (int t = 1; t < nstep; t++) { const float *z = r[t + 1 < nstep ? t + 1 : t]; float o[3]; for (int e = 0; e < 3; e++) { o[e] = r[t][e]; r[t][e] = 0.5f * o[e] + 0.25f * (p[e] + z[e]); } memcpy(p, o, 12); }
+      memcpy(B, A, nstep * 72); for (int t = 1; t < nstep; t++) for (int e = 0; e < 18; e++) A[t * 18 + e] = 0.5f * B[t * 18 + e] + 0.25f * (B[t * 18 - 18 + e] + B[(t + 1 < nstep ? t + 1 : t) * 18 + e]);
+    }
+    for (int t = 1; t < nstep; t++) {
+      if (!fx[i]) { for (int e = 0; e < 3; e++) c->xs[(size_t)t * n + i][e] = q[t][e] + r[t][e]; float *R = c->Rs + ((size_t)t * n + i) * 9; rotfit(A + t * 18, R); memcpy(c->Fs + ((size_t)t * n + i) * 9, A + t * 18 + 9, 36); }
+      if (t > 1) { float a = 0; for (int e = 0; e < 3; e++) { float d = r[t][e] - 2 * r[t - 1][e] + r[t - 2][e]; a += d * d; } if (sqrtf(a) > sta->jerk) { sta->jerk = sqrtf(a); sta->at = t; } }
+    }
+  }
+  free(q); free(r); free(A); free(B);
 }
 
 static void solve_cluster(Cl *cs, int ci, Stat *sta) {
@@ -434,7 +461,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
   // muscles underneath that may be touched
   int nd = 0, dl[256];
   for (int d = 0; d < ci && nd < 256 && c->touch; d++) {
-    const Cl *q = cs + d; if (q->nohit || !q->xs || off("contact")) continue; int ok = 1; for (int i = 0; i < n && ok; i++) if (c->aC[i] == d) ok = 0; if (!ok) continue; // a belly that springs from another one is not kept off it
+    const Cl *q = cs + d; if (q->nohit || !q->xs || off("contact")) continue; int ok = 1; for (int k = 0; k < c->nskip; k++) if (c->skip[k] == d || c->skip[k] == -1 - d) ok = 0; for (int i = 0; i < n && ok; i++) if (c->aC[i] == d) ok = 0; if (!ok) continue; // a belly that springs from another one is not kept off it
     int hit = 0;
     for (int t = 0; t < nstep && !hit; t += 4) { float a[2][3] = {{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}}; for (int j = 0; j < q->n; j++) for (int k = 0; k < 3; k++) { float x = q->xs[(size_t)t * q->n + j][k]; if (x < a[0][k]) a[0][k] = x; if (x > a[1][k]) a[1][k] = x; }
       float b[2][3] = {{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}}; for (int i = 0; i < n; i++) if (c->aA[i] >= 0) { float x[3]; target(cs, c, t, i, x); for (int k = 0; k < 3; k++) { if (x[k] < b[0][k]) b[0][k] = x[k]; if (x[k] > b[1][k]) b[1][k] = x[k]; } }
@@ -473,7 +500,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
     fs[i] = fs2[i] = -1; if (c->aA[i] >= 0 || c->aC[i] >= 0 || off("fascia")) continue;
     for (int q = 0; q < nlong; q++) {
       const Long *g = LG + q; if (g->limb != c->limb) continue; float d[3]; sub3(c->X[i], g->a, d); float t = dot3(d, g->u), p2 = dot3(d, d) - t * t, al = fabsf(dot3(c->fib[i], g->u));
-      float e = fminf(t, g->l - t), w = clampf((e - 12) / 40, 0, 1) * clampf((al - 0.6f) / 0.25f, 0, 1) * clampf((78 - sqrtf(fmaxf(0, p2))) / 25, 0, 1);
+      float w = fminf(clampf((t - 12 - 0.4f * c->loose[0]) / (40 + 1.6f * c->loose[0]), 0, 1), clampf((g->l - t - 12 - 0.4f * c->loose[1]) / (40 + 1.6f * c->loose[1]), 0, 1)) * clampf((al - 0.6f) / 0.25f, 0, 1) * clampf((78 - sqrtf(fmaxf(0, p2))) / 25, 0, 1);
       if (w > fk[i]) { fk[i] = w; fs[i] = g->s; fs2[i] = -1; }
       else if (w > 0 && w > 0.999f * fk[i] && q && dist3(g->a, LG[q - 1].a) < 1) { // two bones side by side: the nearer one counts more
         float m[2] = {1e9, 1e9}; int id[2] = {fs[i], g->s}; for (int e = 0; e < 2; e++) for (int k = 0; k < G[id[e]].np; k++) m[e] = fminf(m[e], dist3(G[id[e]].p[k], c->X[i]));
@@ -490,7 +517,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
     float A[9] = {0}; for (int k = c->st[i]; k < c->st[i + 1]; k++) { float d[3]; sub3(c->X[c->adj[k]], c->X[i], d); for (int a = 0; a < 3; a++) for (int e = 0; e < 3; e++) A[a * 3 + e] += c->w[k] * d[a] * d[e]; }
     float t = 0.15f * (A[0] + A[4] + A[8]) + 1e-6f; A[0] += t; A[4] += t; A[8] += t; ts[i] = t; inv3(A, XX + i * 9);
   }
-  Paths Pa = paths(c); f3 *pw = malloc((Pa.max + 1) * sizeof(f3)); float *pn = malloc(n * 4); f3 *hold = calloc(n, sizeof(f3)); int calib = 1;
+  Paths Pa = paths(c); f3 *pw = malloc((Pa.max + 1) * 2 * sizeof(f3)); float *pn = malloc(n * 4); f3 *hold = calloc(n, sizeof(f3)); int calib = 1;
   float ten0 = c->tension;
   { // a thin tendon must not be drawn out by the pull of a thick belly
     double vb = 0, vt = 0, lb = 0, lt = 0; for (int i = 0; i < n; i++) { vb += c->vol[i] * (1 - c->tf[i]); vt += c->vol[i] * c->tf[i]; }
@@ -528,7 +555,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
     if (course) {
       place(c, &Pl, hs0, ps, pw4, bc, t, tg, R); for (int i = 0; i < n; i++) if (Pl.on[i]) memcpy(x[i], tg[i], 12);
       // the belly makes up for what the tendon glides
-      for (int p = 0; p < Pa.n; p++) { const int *id = Pa.id + Pa.st[p]; int m = Pa.st[p + 1] - Pa.st[p], k = 0; while (k < m && !Pl.on[id[k]]) k++; lc[p] = k < m && k > 0 ? Pa.l0[p] + Pl.e[id[k]] + path_len((const f3 *)Pl.cr, id, k + 1, Pa.it[p], pw) - path_len(c->X, id, k + 1, Pa.it[p], pw) : -1; }
+      for (int p = 0; p < Pa.n; p++) { const int *id = Pa.id + Pa.st[p]; int m = Pa.st[p + 1] - Pa.st[p], k = 0; while (k < m && !Pl.on[id[k]]) k++; lc[p] = k < m && k > 0 ? Pa.l0[p] + Pl.e[id[k]] + path_len((const f3 *)Pl.cr, id, k + 1, Pa.k[p], pw) - path_len(c->X, id, k + 1, Pa.k[p], pw) : -1; }
     }
     int isKey = 0; for (int k = 0; k < nkey; k++) isKey |= keys[k] == t;
     // the forces that keep the shape of rest fade as the ends of the muscle move against each other
@@ -549,7 +576,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
       // fibres: the way from end to end sets how much the flesh has to shorten or stretch
       for (int i = 0; i < n; i++) { ls[i] = 0; pn[i] = 0; }
       for (int p = 0; p < Pa.n; p++) {
-        const int *id = Pa.id + Pa.st[p]; int m = Pa.st[p + 1] - Pa.st[p]; float l = course && lc[p] > 0 ? lc[p] : path_len((const f3 *)x, id, m, Pa.it[p], pw), v = clampf((l - Pa.l0[p] + Pa.lb[p]) / Pa.lb[p], 0.3f, 2.6f);
+        const int *id = Pa.id + Pa.st[p]; int m = Pa.st[p + 1] - Pa.st[p]; float l = course && lc[p] > 0 ? lc[p] : path_len((const f3 *)x, id, m, Pa.k[p], pw), v = clampf((l - Pa.l0[p] + Pa.lb[p]) / Pa.lb[p], 0.3f, 2.6f);
         for (int k = 0; k < m; k++) { ls[id[k]] += v; pn[id[k]] += 1; }
       }
       for (int s = 0; s < 24; s++) for (int i = 0; i < n; i++) {
@@ -657,7 +684,10 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
     }
     if (getenv("RIG_DEBUG") && t < 3) { float m = 0; int w = 0; for (int i = 0; i < n; i++) { float e = dist3(x[i], c->X[i]); if (e > m) { m = e; w = i; } } fprintf(stderr, "%s step %d moved %.2f at node %d (contacts now %d, u %.2f, tendon %.2f, x %.0f %.0f %.0f)\n", c->name, t, m, w, dbgk, c->u[w], c->tf[w], c->X[w][0], c->X[w][1], c->X[w][2]); }
     memcpy(c->xs + (size_t)t * n, x, n * sizeof(f3)); memcpy(c->Rs + (size_t)t * n * 9, R, n * 36); memcpy(c->Fs + (size_t)t * n * 9, F, n * 36);
-    for (int i = 0; i < n; i++) { sta->stretch = fmaxf(sta->stretch, lam[i]); sta->comp = fminf(sta->comp ? sta->comp : 1, lam[i]); if (t > 1) { float a = 0; for (int k = 0; k < 3; k++) { float e = c->xs[(size_t)t * n + i][k] - 2 * c->xs[(size_t)(t - 1) * n + i][k] + c->xs[(size_t)(t - 2) * n + i][k]; a += e * e; } sta->jerk = fmaxf(sta->jerk, sqrtf(a)); } }
+    for (int i = 0; i < n; i++) {
+      sta->stretch = fmaxf(sta->stretch, lam[i]); sta->comp = fminf(sta->comp ? sta->comp : 1, lam[i]);
+    }
+    if (isKey && Pa.n) { float a = 0; for (int p = 0; p < Pa.n; p++) { const int *id = Pa.id + Pa.st[p]; int m = Pa.st[p + 1] - Pa.st[p]; float u = Pa.k[p] / (c->kink * c->kink); a += path_len((const f3 *)x, id, m, 100 * u, pw) / path_len((const f3 *)x, id, m, 4900 * u, pw) / (path_len(c->X, id, m, 100 * u, pw) / path_len(c->X, id, m, 4900 * u, pw)); } sta->slack = fmaxf(sta->slack, a / Pa.n - 1); }
     for (int a = 0; a < nd; a++) {
       const Cl *d = cs + dl[a];
       if (!off("update")) for (int i = 0; i < n; i++) if (c->bd[i] && !sd[(size_t)a * n + i]) {
@@ -671,7 +701,8 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
       hash_free(hs + a);
     }
   }
-  free(x); free(xo); free(b); free(r); free(p); free(z); free(q); free(tg); free(R); free(F); free(RF); free(Pi); free(lam); free(tr); free(ls); free(ts); free(l2); free(s2); free(sh); free(XX); free(K); free(wl); free(wt); free(hs); free(hc); free(sd); free(hj); free(Pa.st); free(Pa.id); free(Pa.l0); free(Pa.lb); free(Pa.it); free(pw); free(pn); free(hold); free(fs); free(fs2); free(fm); free(fk); free(ps); free(pw4); free(hs0); free(cp); free(sp); free(sq); free(sf); free(bc); free(pl); free(hv); free(lc); free(fx); if (course) place_free(&Pl, n);
+  even(c, ps, pw4, fx, sta);
+  free(x); free(xo); free(b); free(r); free(p); free(z); free(q); free(tg); free(R); free(F); free(RF); free(Pi); free(lam); free(tr); free(ls); free(ts); free(l2); free(s2); free(sh); free(XX); free(K); free(wl); free(wt); free(hs); free(hc); free(sd); free(hj); free(Pa.st); free(Pa.id); free(Pa.l0); free(Pa.lb); free(Pa.k); free(pw); free(pn); free(hold); free(fs); free(fs2); free(fm); free(fk); free(ps); free(pw4); free(hs0); free(cp); free(sp); free(sq); free(sf); free(bc); free(pl); free(hv); free(lc); free(fx); if (course) place_free(&Pl, n);
 }
 
 // motion of a skin node: affine fit to the solver nodes around it
@@ -732,21 +763,21 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < (size_t)nstep * nseg; i++) { M[i * 12 + 3] *= 1000; M[i * 12 + 7] *= 1000; M[i * 12 + 11] *= 1000; }
   for (int i = 0; i < nc; i++) {
     Cl *c = cs + i;
-    if (fscanf(j, "%79s %511s sheet %d tension %f tendon %f smooth %f fascia %f hull %d nohit %d ride %d limb %d touch %d pull %d", c->name, path, &c->sheet, &c->tension, &c->tstiff, &c->smooth, &c->fascia, &c->hull, &c->nohit, &c->ride, &c->limb, &c->touch, &c->npull) != 13) { fprintf(stderr, "bad job line %d\n", i); return 2; }
+    if (fscanf(j, "%79s %511s sheet %d tension %f tendon %f smooth %f fascia %f loose %f %f kink %f hull %d nohit %d ride %d limb %d touch %d pull %d", c->name, path, &c->sheet, &c->tension, &c->tstiff, &c->smooth, &c->fascia, &c->loose[0], &c->loose[1], &c->kink, &c->hull, &c->nohit, &c->ride, &c->limb, &c->touch, &c->npull) != 16) { fprintf(stderr, "bad job line %d\n", i); return 2; }
     for (int k = 0; k < c->npull; k++) if (fscanf(j, "%d", &c->pull[k]) != 1) return 2;
+    if (fscanf(j, " skip %d", &c->nskip) != 1) return 2; for (int k = 0; k < c->nskip; k++) if (fscanf(j, "%d", &c->skip[k]) != 1) return 2;
     load_cluster(c, path); fibres(c); outward(c); want[i] = argc == 4; for (int a = 4; a < argc; a++) if (!strcmp(argv[a], c->name)) want[i] = 1;
   }
   fclose(j);
   FILE *f = fo(argv[3], "wb"); wri(f, nc); wri(f, nkey);
-  double tot = 0;
   for (int i = 0; i < nc; i++) {
     Cl *c = cs + i; Stat st = {0}; c->rigid = -2;
     if (want[i]) solve_cluster(cs, i, &st);
     if (!want[i]) { c->xs = NULL; wri(f, -2); continue; }
     if (c->rigid >= 0) { wri(f, c->rigid); continue; }
     wri(f, -1); float *rest = malloc(c->K * 48); skin(c, 0, NULL, rest); for (int k = 0; k < nkey; k++) skin(c, keys[k], f, rest); free(rest);
-    printf("%-34s n %4d K %3d  length %.2f to %.2f  sunk %.1f mm  jerk %.1f mm\n", c->name, c->n, c->K, st.comp, st.stretch, st.maxPen, st.jerk);
-    fflush(stdout); tot += st.ms;
+    printf("%-34s n %4d K %3d  length %.2f to %.2f  sunk %.1f mm  slack %.3f  jerk %.1f mm at %d of %d\n", c->name, c->n, c->K, st.comp, st.stretch, st.maxPen, st.slack, st.jerk, st.at, nstep - 1);
+    fflush(stdout);
   }
   fclose(f);
   return 0;

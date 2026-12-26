@@ -124,6 +124,11 @@ class Rig:
 
     def points(self, spec, P, names, I=None):
         """Anchor points of one end: (x, a, b, w, tol, cluster)."""
+        if spec.startswith("loop="):
+            s, *q = spec[5:].split(":")
+            q = np.array(q, float) / 1000
+            S = P[np.linalg.norm(P - q[:3], axis=1) < q[3]]
+            return [(S, np.full(len(S), self.sid(s)), np.full(len(S), -1), np.ones(len(S), np.float32), np.full(len(S), 2.5, np.float32), np.full(len(S), -1))]
         m = re.match(r"([@#]?[\w=+-]+\*?)((?:[!~^][\w:.]+)*)$", spec)
         base, opt = m.group(1), m.group(2)
         tol = 2.6 if base[0] == "@" else 2.2
@@ -294,9 +299,10 @@ class Rig:
             free = [i for i, s in enumerate(self.segs) if {"clavicle-r", "femur-r"} & set(chain(s, up))]
             h.write(f"arm {len(free)} {' '.join(map(str, free))}\n")
             h.write(f"clusters {len(self.table)}\n")
+            names = [q["name"] for q in self.table]
             for q in self.table:
                 pull = [self.sid(p) for p in q["pull"]]
-                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} touch {q['touch']} pull {len(pull)} {' '.join(map(str, pull))}\n")
+                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} loose {q['loose'][0]} {q['loose'][1]} kink {q['kink']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} touch {q['touch']} pull {len(pull)} {' '.join(map(str, pull + ['skip', len(q['skip'])] + [names.index(k) if k[0] != '+' else -1 - names.index(k[1:]) for k in q['skip']]))}\n")
 
 
 def chain(s, up):

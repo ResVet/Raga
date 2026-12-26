@@ -41,6 +41,7 @@ export function layerOf(s: StructureRec): LayerId | 'attachments' {
     case 'muscles':
       if (s.mats.includes('muscle')) return 'muscles';
       if (s.mats.length === 1 && s.mats[0] === 'tendon') return 'muscles';
+      if (s.k === 'linea-alba') return 'muscles'; // the seam that closes the abdominal wall
       return 'fasciae';
     case 'vessels': {
       const inHeart = s.path.some((p) => /^Heart$|Valves of heart|Chambers|heart/i.test(p)) || s.mats.includes('myocardium');

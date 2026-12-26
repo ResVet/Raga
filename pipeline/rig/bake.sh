@@ -26,11 +26,14 @@ node tracks.mjs "$@"                          # the bone matrices along every mo
 one() { # both directions away from the anatomical position, then the check that deep muscles stay covered
   cd "$RAGA_RIG"; t=$1; job=job.txt
   case $t in sp-*|ne-*|jw-*|br|la-*) job=job-trunk.txt;; esac # the chest wall itself moves
-  for p in down up; do
+  files=()
+  for p in up down; do
     [ -f tracks/$t.$p.trk ] || continue
     ./build/solve $job tracks/$t.$p.trk sol/$t.$p.sol > sol/$t.$p.log
-    ./build/clear $job skin.bin tracks/$t.$p.trk sol/$t.$p.sol sol/$t.$p.fix > sol/$t.$p.chk
+    files+=(tracks/$t.$p.trk sol/$t.$p.sol sol/$t.$p.fix)
   done
+  loop=(); grep -q '"loop":true' tracks/$t.json && loop=(-l)
+  ./build/clear $job skin.bin ${loop[@]+"${loop[@]}"} "${files[@]}" > sol/$t.chk
   echo "$t done"
 }
 export -f one

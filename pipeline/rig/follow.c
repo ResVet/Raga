@@ -5,7 +5,8 @@
 //
 // Each group of structures gets nodes spread over its surface, linked where their areas touch. For every node
 // the tissue it lies on is looked up: bones, or the skin nodes of the muscles (samples.mjs). Ligaments and the
-// like only look at bones and share themselves out between them by distance; everything else holds on to
+// like only look at bones and share themselves out between them by distance; the muscles round the mouth open with
+// the jaw, the upper lip stays with the skull and the lower one goes with the mandible; everything else holds on to
 // whatever is nearest. The weights are then evened out along the structure so that it bends in a curve.
 #include "rig.h"
 
@@ -61,6 +62,13 @@ static void ligament(const float *x, Mix *m, float *best) {
   float dm = 1e9; for (int k = 0; k < 2 * nS; k++) dm = fminf(dm, best[k]);
   for (int k = 0; k < 2 * nS; k++) if (best[k] < dm * 2.6f + 0.004f) { float d = best[k] + 0.0006f; put(m, k < nS ? k : (k - nS) | LEFT, 1 / (d * d)); }
 }
+// Round the mouth: a sharp change from skull to mandible between the lips, a gradual one from its corner over the cheek.
+#define CORNER 0.022f // from the midline, m
+#define SLIT 1.530f   // height of the opening
+static void mouth(const float *x, int skull, int jaw, Mix *m) {
+  float d = fmaxf(0, fabsf(x[0]) - CORNER), s = 0.005f + 0.85f * d, f = clampf((SLIT + 0.3f * d - x[1]) / (2 * s) + 0.5f, 0, 1); f = f * f * (3 - 2 * f);
+  if (f < 0.999f) put(m, skull, 1 - f); if (f > 0.001f) put(m, jaw, f);
+}
 static void lying(const float *x, float reach, Mix *m) {
   float dm = 1e9;
   for (float r = 0.008f; r < 0.3f && dm > r; r *= 1.8f) for (int s = 0; s < 2; s++) { float q[3] = {s ? -x[0] : x[0], x[1], x[2]}; EACH(&hA, q, r, i) { float d = dist3(T[i].x, q); if (d < dm) dm = d; } }
@@ -103,7 +111,7 @@ int main(int argc, char **argv) {
   }
   fclose(f); B = T + b0; nB = nT - b0; hbuild(&hB, B->x, sizeof(Tissue), nB, 0.008f); hbuild(&hA, T->x, sizeof(Tissue), nT, 0.008f);
   float *best = malloc(nS * 8);
-  f = fo(argv[1], "rb"); FILE *g = fo(argv[3], "wb"); int ng = rdi(f); wri(g, ng); long tot = 0;
+  f = fo(argv[1], "rb"); FILE *g = fo(argv[3], "wb"); int ng = rdi(f), skull = rdi(f), jaw = rdi(f); wri(g, ng); long tot = 0;
   for (int q = 0; q < ng; q++) {
     int lig = rdi(f); float hmin = rdf(f), hmax = rdf(f); int nm = rdi(f), even = rdi(f);
     Pts P = {0}; P.cell = hmin * 0.3f; P.cap = 4096; P.x = malloc(P.cap * 12ull); P.mask = (1u << 22) - 1; P.key = calloc(P.mask + 1, 8); int *from = malloc((nm + 1) * 4); from[0] = 0;
@@ -136,7 +144,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < n; i++) { const float *c = x + i * 3; EACH(&h, c, st, j) { if (own[j] <= own[i] || dist3(x + j * 3, c) > st) continue; uint64_t k = ((uint64_t)own[i] << 32 | own[j]) + 1, z = k * 0x9E3779B97F4A7C15ull >> 24; int old = 0; for (;; z++) { z &= mk - 1; if (seen[z] == k) { old = 1; break; } if (!seen[z]) break; } if (old) continue; seen[z] = k; if (nl == lc) lk = realloc(lk, (lc *= 2) * 8); lk[nl * 2] = own[i]; lk[nl * 2 + 1] = own[j]; nl++; deg[own[i]]++; deg[own[j]]++; } }
     // what carries them
     Mix *W = calloc(K, sizeof(Mix)), *V = malloc(K * sizeof(Mix));
-    for (int k = 0; k < K; k++) { const float *c = x + nd[k] * 3; if (lig) ligament(c, W + k, best); else lying(c, fmaxf(0.004f, 0.5f * sp[nd[k]]), W + k); trim(W + k, 12); }
+    for (int k = 0; k < K; k++) { const float *c = x + nd[k] * 3; if (lig == 2) mouth(c, skull, jaw, W + k); else if (lig) ligament(c, W + k, best); else lying(c, fmaxf(0.004f, 0.5f * sp[nd[k]]), W + k); trim(W + k, 12); }
     for (int r = 0; r < even; r++) {
       for (int k = 0; k < K; k++) { V[k] = W[k]; for (int i = 0; i < V[k].n; i++) V[k].w[i] *= 0.5f; }
       for (int l = 0; l < nl; l++) for (int s = 0; s < 2; s++) { int a = lk[l * 2 + s], b = lk[l * 2 + 1 - s]; for (int i = 0; i < W[b].n; i++) put(V + a, W[b].d[i], 0.5f * W[b].w[i] / deg[a]); }

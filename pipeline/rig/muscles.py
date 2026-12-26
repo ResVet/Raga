@@ -10,9 +10,14 @@ An end is a list of:
   low=a+b^f    the lowest share f of the muscle, carried by the nearest of the named segments
   tendon=seg   every tendinous part
   midline=a+b  the edge in the midline, carried by a (or shared between a and b along the way from a to b)
+  loop=seg:x:y:z:r  whatever lies within r of a point (mm), tied to a segment by a sling of fascia
   #cluster^f   another muscle, only the first share f of the length (`z`: measured from the back)
 `sling`: a place on the way where the muscle is tied to a bone (written like an end).
 `ride`: not solved, simply carried by the bones it lies on.
+`kink`: folds shorter than about twice this (mm) are drawn straight, the muscle does not keep length for them.
+`loose`: near the upper and the lower joint the fascia of the limb lets go of a muscle that lifts off the bones when the joint
+bends; its hold grows over about twice this length (mm).
+`skip`: muscles solved before this one that it need not keep clear of. With a `+` only clear.c lays it over them.
 `fine`: how much closer the points for the app lie in tendons than in flesh.
 `half`: an unpaired muscle of which only the right half is solved; the left half is its mirror image.
 `!joint:radius` leaves out everything within so many millimetres of a joint centre.
@@ -22,9 +27,9 @@ TOUCH = 1  # keeps clear of the muscles underneath while it is worked out; the t
 LIMB = 0  # 1 arm, 2 leg: bellies are held beside the long bones of their own limb by its fascia
 
 
-def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None, fine=1.0):
+def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None, fine=1.0, loose=(0, 0), kink=22, skip=""):
     C.append(dict(name=name, m=members.split(), o=o.split(), i=i.split(), sheet=sheet, tension=tension, tendon=tendon, smooth=smooth,
-                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch, fine=fine))
+                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch, fine=fine, loose=loose, kink=kink, skip=skip.split()))
 
 
 def own(name, extra="", **k):
@@ -114,6 +119,7 @@ own("abductor-digiti-minimi-of-hand", **SM)
 # ------------------------------------------------------------------ hip and thigh
 TOUCH = 1
 LIMB = 2
+POP = dict(loose=(0, 120), kink=60)  # the hamstrings and the gracilis stand out like bowstrings behind the bent knee
 c("obturator-externus", "obturator-externus", "@obturator-externus-o", "@trochanteric-insertion-e femur~3", hs=1.0)
 c("obturator-internus", "obturator-internus", "@obturator-internus-o", "@trochanteric-insertion-e femur~3", hs=1.2)
 c("gemelli", "superior-gemellus-muscle inferior-gemellus-muscle", "@superior-gemellus-muscle-o @inferior-gemellus-muscle-o", "@trochanteric-insertion-e femur~3")
@@ -127,13 +133,13 @@ c("adductor-brevis", "adductor-brevis", "pelvis", "femur!hip:70~3")
 c("adductor-minimus", "adductor-minimus", "pelvis", "femur!hip:55~3")
 c("adductor-magnus", "adductor-magnus", "@adductor-magnus-o", "@adductor-magnus-e", h=(4, 13))
 own("adductor-longus")
-own("gracilis-muscle")
+own("gracilis-muscle", **POP)
 c("quadriceps-femoris", "vastus-intermedius-muscle vastus-medialis-muscle vastus-lateralis-muscle rectus-femoris-muscle",
   "@rectus-femoris-muscle-o @vastus-lateralis-muscle-o @vastus-medialis-muscle-o @vastus-intermedius-muscle-o", "@quadriceps-femoris-muscle-e patella", h=(4.5, 13))
-own("semimembranosus-muscle")
-c("biceps-femoris", "long-head-of-biceps-femoris short-head-of-biceps-femoris", "@long-head-of-biceps-femoris-o @short-head-of-biceps-femoris-e", "@biceps-femoris-muscle-e")
-own("semitendinosus-muscle")
-own("sartorius-muscle")
+own("semimembranosus-muscle", **POP)
+c("biceps-femoris", "long-head-of-biceps-femoris short-head-of-biceps-femoris", "@long-head-of-biceps-femoris-o @short-head-of-biceps-femoris-e", "@biceps-femoris-muscle-e", **POP)
+own("semitendinosus-muscle", **POP)
+own("sartorius-muscle", fascia=0.03, loose=(100, 100), kink=60)
 c("gluteus-maximus", "gluteus-maximus-muscle tensor-fasciae-latae iliotibial-tract", "@gluteus-maximus-muscle-o @tensor-fasciae-latae-o", "@gluteus-maximus-muscle-e tibia~3", h=(5, 14), vox=1.4)
 
 # ------------------------------------------------------------------ leg
@@ -190,10 +196,11 @@ NK = dict(vox=0.8, h=(3.4, 10))
 c("mylohyoid-muscle", "mylohyoid-muscle", "@mylohyoid-muscle-o", "hyoid~2.5 midline=hyoid+mandible", vox=0.6, h=(3, 8), sheet=1)
 c("geniohyoid-muscle", "geniohyoid-muscle", "mandible~3", "hyoid~2.5", vox=0.6, h=(3, 8))
 c("stylohyoid-muscle", "stylohyoid-muscle", "skull", "hyoid~3", vox=0.6, h=(3, 7))
-c("digastric", "posterior-belly-of-digastric-muscle intermediate-tendon-of-digastric-muscle anterior-belly-of-digastric-muscle", "skull hyoid~5", "@anterior-belly-of-digastric-muscle-e", vox=0.6, h=(3, 7))
+c("digastric", "posterior-belly-of-digastric-muscle intermediate-tendon-of-digastric-muscle anterior-belly-of-digastric-muscle", "skull", "@anterior-belly-of-digastric-muscle-e", sling="hyoid~5", vox=0.6, h=(3, 7))
 c("thyrohyoid-muscle", "thyrohyoid-muscle", "thyroid", "hyoid", vox=0.6, h=(3, 7))
 c("sternothyroid-muscle", "sternothyroid-muscle", "sternum~3 cart~3", "thyroid", vox=0.7, h=(3, 8))
 c("sternohyoid-muscle", "sternohyoid-muscle", "@sternohyoid-muscle-o sternum clavicle", "@sternohyoid-muscle-e hyoid", vox=0.7, h=(3, 8))
-c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", sling="clavicle~8", vox=0.7, h=(3, 8))
-c("sternocleidomastoid-muscle", "sternocleidomastoid-muscle", "@sternocleidomastoid-muscle-o*", "@sternocleidomastoid-muscle-e skull~3", **NK)
-c("platysma", "platysma", "low=clavicle+sternum^0.12 #sternocleidomastoid-muscle #trapezius", "mandible~5", sheet=1, hs=2.2, vox=0.9, h=(5, 9))
+c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", sling="loop=clavicle:-48:1435:4:10", vox=0.7, h=(3, 8))
+c("sternocleidomastoid-muscle", "sternocleidomastoid-muscle", "@sternocleidomastoid-muscle-o*", "@sternocleidomastoid-muscle-e skull~3", kink=70, tension=0.1,
+  skip="+scalene-muscles +splenius +levator-scapulae digastric stylohyoid-muscle thyrohyoid-muscle sternothyroid-muscle sternohyoid-muscle omohyoid-muscle", **NK)  # runs straight; when the head goes back the muscles of the hyoid come forward beside it
+c("platysma", "platysma", "low=clavicle+sternum^0.12 #sternocleidomastoid-muscle #trapezius", "mandible~5", sheet=1, kink=50, hs=2.2, vox=0.9, h=(5, 9))
