@@ -482,7 +482,7 @@ export class Engine {
         const srcName = rec.mats.length === 1 ? rec.mats[0] : glbName && rec.mats.includes(glbName) ? glbName : rec.mats[Math.min(mi, rec.mats.length - 1)] || glbName || 'organ';
         (mesh.material as THREE.Material).dispose();
         const kind = kindOf(srcName);
-        const m = makeTissueMaterial(kind, { lite, ao: !!ao, rig });
+        const m = makeTissueMaterial(kind, { lite, ao: !!ao, rig, open: rec.open });
         if (KINDS[kind].fiber) {
           if (!fiberAxis) fiberAxis = principalAxis(mesh);
           m.userData.org.uFiberDir.value.copy(fiberAxis);
@@ -681,7 +681,7 @@ export class Engine {
       m.opacity = op;
       m.depthWrite = !transparent || op > 0.7;
       o.meshes[i].castShadow = !transparent;
-      const side = clipping && !transparent ? THREE.DoubleSide : ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
+      const side = (clipping && !transparent) || o.rec.open || ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
       if (m.side !== side) {
         m.side = side;
         m.needsUpdate = true;

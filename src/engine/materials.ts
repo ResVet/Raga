@@ -122,7 +122,7 @@ const ORGANIC_KEY = 'raga-organic-v3';
  * Tissue material. `rig` uniforms may be shared by all meshes of one structure (they bend together);
  * pass none to get a private set.
  */
-export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?: boolean; rig?: RigUniforms } = {}): TissueMaterial {
+export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?: boolean; rig?: RigUniforms; open?: boolean } = {}): TissueMaterial {
   const def = KINDS[kind];
   const lite = !!opts.lite;
   const translucent = (def.opacity ?? 1) < 1;
@@ -147,6 +147,10 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     m.polygonOffsetUnits = -6;
     m.side = THREE.DoubleSide;
   }
+  if (opts.open) {
+    m.side = THREE.DoubleSide;
+    m.shadowSide = THREE.BackSide;
+  }
   const rig = opts.rig ?? makeRigUniforms();
   const sss = def.sss;
   const micro = def.micro;
@@ -161,6 +165,7 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     uMicro: { value: lite || !micro ? 0 : micro.type },
     uMicroAmt: { value: micro?.amt ?? 0 },
     uMicroBump: { value: lite || !micro ? 0 : micro.bump },
+    uOpen: { value: opts.open ? 1 : 0 },
     uCutColor: { value: new THREE.Color(kind === 'bone' ? '#b8956a' : kind === 'muscle' ? '#5a1512' : '#7a6f62') },
     uTint: { value: new THREE.Color('#000000') },
     uTintAmt: { value: 0 },

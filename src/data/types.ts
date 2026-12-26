@@ -14,6 +14,8 @@ export interface StructureRec {
   path: string[];
   fn?: string;
   variant?: boolean;
+  /** has an open edge, so that both sides are drawn (pipeline/open_ends.mjs) */
+  open?: boolean;
 }
 
 export interface GroupRec {

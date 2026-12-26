@@ -117,6 +117,7 @@ export interface OrganicUniforms extends RigUniforms {
   uMicroAmt: U<number>;
   uMicroBump: U<number>;
   uCutColor: U<THREE.Color>;
+  uOpen: U<number>; // 1: the back of a face is the inner side of a wall, not a cut
   uTint: U<THREE.Color>;
   uTintAmt: U<number>;
   uRim: U<THREE.Vector4>; // rim colour (linear) and strength
@@ -199,7 +200,7 @@ varying float vAO;
 varying float vStrain;
 uniform float uOrgScale; uniform float uOrgVar; uniform float uOrgBump; uniform float uOrgStretch; uniform float uOrgFine;
 uniform vec3 uFiberDir; uniform float uMicro; uniform float uMicroAmt; uniform float uMicroBump;
-uniform vec3 uCutColor; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow;
+uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow;
 uniform float uAOOn; uniform float uAOStr; uniform float uAODir; uniform vec4 uSSS; uniform float uSSSWrap;
 uniform float uContract; uniform float uStretch; uniform vec3 uEosin; uniform vec3 uViolet; uniform float uFire;
 varying vec3 vOrgN;
@@ -348,7 +349,10 @@ float org_field(vec3 p, out float micro){
 #ifdef OPAQUE
   gl_FragColor.a = 1.0 + ragaGlow;
 #endif
-  if (!gl_FrontFacing) { gl_FragColor.rgb = uCutColor; gl_FragColor.a = max(min(gl_FragColor.a, 1.0), 0.92); }`,
+  if (!gl_FrontFacing) {
+    if (uOpen > 0.5) gl_FragColor.rgb *= 0.72;
+    else { gl_FragColor.rgb = uCutColor; gl_FragColor.a = max(min(gl_FragColor.a, 1.0), 0.92); }
+  }`,
     );
 }
 

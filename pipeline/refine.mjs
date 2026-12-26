@@ -2,8 +2,10 @@
 //
 // The source model is coarse in places: the outline of a phalanx or of the calcaneus shows its corners, many
 // ligaments are plain boxes of twelve triangles, and a few sheets are shaded facet by facet. This step works on
-// the files in public/models and leaves every vertex that was there where it is. What it does:
+// the files in public/models and leaves the vertices that were there where they are. What it does:
 //
+//   0  seams between bone and cartilage, or flesh and tendon, along which the optimizer kept different points on
+//      either side: both sides get the same points, so that no background shines through
 //   1  bones, joints and skin: edges that turn a corner are split and the new points moved out onto the curve
 //      that the normals at both ends describe (the edge rule of PN triangles, Vlachos et al. 2001)
 //   2  ligaments that are boxes: rounded, with ends that run out into the bone
@@ -12,7 +14,9 @@
 //   5  the three flat muscles of the belly are flesh up to the linea alba in the source. Their aponeuroses, which
 //      form the sheath of the rectus, get the material of a tendon (and catalog.json says so)
 //   6  tendons that pass over a joint: long edges are split, so that they bend in a curve
-//   7  normals without a length, which are drawn as black dots, are worked out anew
+//   7  where the transverse colon and the folds of peritoneum cut into the organs that they lie on, they are lifted off;
+//      the segments of the liver lie just below its surface instead of in it
+//   8  normals without a length, which are drawn as black dots, are worked out anew
 //
 // A file that has been through this carries `refined` in its extras and is left alone.
 //   npm i --no-save @gltf-transform/core @gltf-transform/extensions meshoptimizer
@@ -126,6 +130,96 @@ function split(m, want) {
     }
     pr.I = out;
   }
+}
+
+/**
+ * 0: closes the cracks between two tissues of one mesh. Where the optimizer thinned out the border, one side runs
+ * straight past a point of the other. Both sides of such a crack get all points of the two; points that nearly
+ * coincide become one. Real openings are round and stay. With `fill`, what is still open between two tissues gets
+ * new triangles. Returns how many cracks were closed.
+ */
+function seams(m, fill = false) {
+  const id = (a, b) => a * 4294967296 + b, count = new Map(), open = [];
+  m.prims.forEach(({ w, I }) => { for (let t = 0; t < I.length; t += 3) for (let c = 0; c < 3; c++) { const k = id(w[I[t + c]], w[I[t + (c + 1) % 3]]); count.set(k, (count.get(k) ?? 0) + 1); } });
+  m.prims.forEach(({ w, I }, k) => { for (let t = 0; t < I.length; t += 3) for (let c = 0; c < 3; c++) { const a = w[I[t + c]], b = w[I[t + (c + 1) % 3]]; if (a !== b && (count.get(id(b, a)) ?? 0) < count.get(id(a, b))) open.push({ k, a, b, d: unit(sub(m.P[b], m.P[a])), used: false }); } });
+  if (!open.length) return 0;
+  const from = new Map(), same = m.P.map((_, i) => i), add = new Map();
+  for (const e of open) (from.get(e.a) ?? from.set(e.a, []).get(e.a)).push(e);
+  let closed = 0;
+  for (const first of open) {
+    if (first.used) continue;
+    // once round the crack: where several meet, the way goes back along the other side
+    const way = [first], seen = new Set([first.a]);
+    let e = first;
+    for (let n = 0; n < 80 && e.b !== first.a; n++) {
+      const next = (from.get(e.b) ?? []).filter((x) => !x.used && x.b !== e.a && !seen.has(x.a) && (x.b === first.a || !seen.has(x.b))).sort((x, y) => dot(e.d, x.d) - dot(e.d, y.d))[0];
+      if (!next) break;
+      seen.add(next.a);
+      way.push(e = next);
+    }
+    if (e.b !== first.a || way.length < 3) continue;
+    if (fill) {
+      if (way.length > 12 || !way.some((x) => x.k !== first.k)) continue;
+      const pr = m.prims[first.k], ring = way.map((x) => x.a).reverse(), c = ring.map((i) => { let v = pr.w.indexOf(i); if (v < 0) { const o = m.prims.find((q) => q.w.includes(i)), j = o.w.indexOf(i); v = pr.w.push(i) - 1; pr.N.push(o.N[j]); pr.A.push(o.A[j]); } return v; });
+      for (let i = 1; i < c.length - 1; i++) pr.I.push(c[0], c[i], c[i + 1]);
+      for (const x of way) { x.used = true; for (const y of from.get(x.a)) if (y.b === x.b) y.used = true; }
+      closed++;
+      continue;
+    }
+    // its two sides run between the points that are farthest apart
+    let far = [0, 0, 0];
+    way.forEach((x, i) => way.forEach((y, j) => { const d = len(sub(m.P[x.a], m.P[y.a])); if (j > i && d > far[2]) far = [i, j, d]; }));
+    const A = way.slice(far[0], far[1]), B = [...way.slice(far[1]), ...way.slice(0, far[0])].reverse(); // both from the same end
+    const pa = [A[0].a, ...A.map((x) => x.b)], pb = [B[0].b, ...B.map((x) => x.a)], L = far[2];
+    const run = (c) => { const s = [0]; for (let i = 1; i < c.length; i++) s.push(s[i - 1] + len(sub(m.P[c[i]], m.P[c[i - 1]]))); return s.map((x) => x / (s[s.length - 1] || 1)); };
+    const sa = run(pa), sb = run(pb);
+    const at = (c, s, x) => { let i = 1; while (i < s.length - 1 && s[i] < x) i++; const f = (x - s[i - 1]) / (s[i] - s[i - 1] || 1); return m.P[c[i - 1]].map((v, j) => v + (m.P[c[i]][j] - v) * f); };
+    const gap = Math.max(...sb.map((x, i) => len(sub(m.P[pb[i]], at(pa, sa, x)))), ...sa.map((x, i) => len(sub(m.P[pa[i]], at(pb, sb, x)))));
+    const both = way.some((x) => x.k !== first.k); // between two tissues there is never a real opening
+    if (gap > Math.max(0.6 * MM, both ? Math.min(8 * MM, L * 0.8) : Math.min(3 * MM, L * 0.3))) continue;
+    for (const x of way) { x.used = true; for (const y of from.get(x.a)) if (y.b === x.b) y.used = true; }
+    // inner points in order; two that are close to each other become one
+    const all = [...sa.slice(1, -1).map((x, i) => [x, pa[i + 1], 0]), ...sb.slice(1, -1).map((x, i) => [x, pb[i + 1], 1])].sort((x, y) => x[0] - y[0]);
+    const near = Math.min(0.2, 0.35 / (Math.max(sa.length, sb.length) - 1 || 1));
+    for (let i = 1; i < all.length; i++) if (all[i][2] !== all[i - 1][2] && all[i][0] - all[i - 1][0] < near) { same[all[i][1]] = all[i - 1][1]; all[i][2] = all[i - 1][2] = 2; i++; }
+    for (const [chain, s, side, edges] of [[pa, sa, 0, A], [pb, sb, 1, B]]) for (let i = 1; i < chain.length; i++) {
+      const between = all.filter((q) => q[2] === 1 - side && q[0] > s[i - 1] && q[0] < s[i]).map((q) => q[1]);
+      if (between.length) { const k = edges[i - 1].k; add.set(`${k}:${chain[i - 1]}:${chain[i]}`, between); add.set(`${k}:${chain[i]}:${chain[i - 1]}`, [...between].reverse()); }
+    }
+    closed++;
+  }
+  if (!closed || fill) return closed;
+  m.prims.forEach((pr, k) => {
+    const { w, N, A, I } = pr, out = [], made = new Map();
+    const corner = (i, j, p) => { // a corner at point p on the edge between corners i and j
+      const key = `${Math.min(i, j)}:${Math.max(i, j)}:${p}`;
+      if (!made.has(key)) { const u = len(sub(m.P[p], m.P[w[i]])), v = len(sub(m.P[p], m.P[w[j]])), f = u / (u + v || 1); made.set(key, w.push(p) - 1); N.push(unit([0, 1, 2].map((q) => N[i][q] * (1 - f) + N[j][q] * f))); A.push(A[i] * (1 - f) + A[j] * f); }
+      return made.get(key);
+    };
+    const cut = (tri, on) => { // `on`: the points to put on each of the three edges
+      const e = on.findIndex((x) => x.length);
+      if (e < 0) { out.push(...tri); return; }
+      const [a, b, c] = [tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]], mid = on[e].length >> 1, v = corner(a, b, on[e][mid]);
+      cut([a, v, c], [on[e].slice(0, mid), [], on[(e + 2) % 3]]);
+      cut([v, b, c], [on[e].slice(mid + 1), on[(e + 1) % 3], []]);
+    };
+    const n = I.length;
+    for (let t = 0; t < n; t += 3) { const q = [I[t], I[t + 1], I[t + 2]]; cut(q, [0, 1, 2].map((c) => add.get(`${k}:${w[q[c]]}:${w[q[(c + 1) % 3]]}`) ?? [])); }
+    pr.I = out;
+  });
+  for (const pr of m.prims) {
+    pr.w = pr.w.map((i) => { while (same[i] !== i) i = same[i]; return i; });
+    const I = []; for (let t = 0; t < pr.I.length; t += 3) { const [a, b, c] = [pr.w[pr.I[t]], pr.w[pr.I[t + 1]], pr.w[pr.I[t + 2]]]; if (a !== b && b !== c && c !== a) I.push(pr.I[t], pr.I[t + 1], pr.I[t + 2]); }
+    pr.I = I;
+  }
+  return closed;
+}
+
+/** All cracks of a mesh. */
+function mend(m) {
+  let n = 0;
+  if (m.prims.length > 1) { for (let k = 0, c = 1; k < 5 && c; k++) n += c = seams(m); n += seams(m, true); }
+  return n;
 }
 
 /** Middle of an edge on the curve that the normals at its ends describe, and how far that is off the straight line. */
@@ -315,8 +409,42 @@ function supple(m, most) {
   }
 }
 
+/** 7: takes the points of a mesh out of the organs that it lies on, `up` above their surface; below 0, into them. */
+function lift(m, organs, up = 0.5 * MM) {
+  const v = new THREE.Vector3(), hit = {}, reach = 7 * MM;
+  const out = (p) => {
+    let q = p;
+    for (const { tree, box } of organs) {
+      if (!box.containsPoint(v.set(...q))) continue;
+      hit.point = null;
+      tree.closestPointToPoint(v, hit, 0, reach);
+      if (!hit.point || hit.distance >= reach) continue;
+      const at = hit.point.toArray(), n = tree.smooth(hit.faceIndex, at), h = dot(sub(q, at), n);
+      if (up > 0 ? h < up : h > up) q = at.map((x, j) => x + n[j] * up);
+    }
+    return q;
+  };
+  let moved = 0;
+  m.P = m.P.map((p) => { const q = out(p); if (q !== p) moved++; return q; });
+  for (let k = 0; k < 3; k++) {
+    const before = m.P.length;
+    split(m, (a, b) => { const p = [0, 1, 2].map((j) => (m.P[a][j] + m.P[b][j]) / 2), q = out(p); return len(sub(p, q)) < 0.15 * MM ? null : q; });
+    if (m.P.length === before) break;
+  }
+  return moved || m.P.length;
+}
+/** Search tree of one organ, with a normal that runs smoothly over its faces. */
+function organTree(m) {
+  const g = new THREE.BufferGeometry(), N = pointNormals(m), v = [0, 1, 2].map(() => new THREE.Vector3()), p = new THREE.Vector3(), w = new THREE.Vector3();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.P.flat()), 3)); g.setIndex(m.prims.flatMap(({ w: c, I }) => I.map((i) => c[i])));
+  const tree = new MeshBVH(g), x = g.getIndex().array;
+  tree.smooth = (f, at) => { const c = [0, 1, 2].map((k) => x[f * 3 + k]); c.forEach((i, k) => v[k].set(...m.P[i])); THREE.Triangle.getBarycoord(p.set(...at), ...v, w); return unit([0, 1, 2].map((j) => N[c[0]][j] * w.x + N[c[1]][j] * w.y + N[c[2]][j] * w.z)); };
+  g.computeBoundingBox();
+  return { tree, box: g.boundingBox.clone() };
+}
+
 const triangles = (doc) => doc.getRoot().listMeshes().reduce((s, m) => s + m.listPrimitives().reduce((v, p) => v + p.getIndices().getCount() / 3, 0), 0);
-export { io, models, TIERS, FACETED, SLAB, read, write, round, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
+export { io, models, TIERS, FACETED, SLAB, read, write, mend, round, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
 
 // ------------------------------------------------------------------ run
 async function pack(tier, name, change) {
@@ -382,7 +510,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const tier of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(TIERS)) {
     const t = TIERS[tier], each = (doc, change) => { for (const node of doc.getRoot().listNodes()) if (node.getMesh()) change(node, node.getName()); };
     const flat = boneTree(await io.read(path.join(models, t.dir, 'skeleton.glb')));
-    const skeleton = await pack(tier, 'skeleton', (doc) => each(doc, (node) => { const m = read(node), n = m.P.length; round(m, t.skeleton); if (m.P.length > n || m.mended) write(doc, node, m); }));
+    const skeleton = await pack(tier, 'skeleton', (doc) => each(doc, (node) => { const m = read(node), n = m.P.length, c = mend(m); round(m, t.skeleton); if (c || m.P.length > n || m.mended) write(doc, node, m); }));
     const bones = boneTree(skeleton);
     await pack(tier, 'joints', (doc) => each(doc, (node, id) => {
       const m = read(node);
@@ -400,13 +528,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await pack(tier, 'attachments', (doc) => each(doc, (node) => { const m = read(node); drape(m, flat, bones, t.skeleton[0], 3); write(doc, node, m); }));
     await pack(tier, 'muscles', (doc) => each(doc, (node, id) => {
       const flat = APONEUROSIS[id.replace(/-[lr]$/, '')], bends = !BROAD.test(id) && node.getMesh().listPrimitives().some((p) => p.getMaterial().getName() === 'tendon');
-      const m = read(node);
-      if (!FACETED.test(id) && !flat && !bends && !m.mended) return;
+      const m = read(node), c = mend(m);
+      if (!FACETED.test(id) && !flat && !bends && !m.mended && !c) return;
       if (FACETED.test(id)) shade(m, 50);
       if (bends) supple(m, { ultra: 4.5, high: 6.5, lite: 10 }[tier]);
       if (flat) aponeurosis(doc, node, m, flat, { ultra: 2.3, high: 3.4, lite: 5.5 }[tier]);
       write(doc, node, m);
     }));
+    await pack(tier, 'viscera', (doc) => {
+      const find = (id) => doc.getRoot().listNodes().find((n) => n.getName() === id), colon = read(find('transverse-colon'));
+      lift(colon, [organTree(read(find('stomach')))], 1.3 * MM);
+      write(doc, find('transverse-colon'), colon);
+      const liver = organTree(read(find('liver')));
+      const organs = doc.getRoot().listNodes().filter((n) => /^(stomach|duodenum|jejunum|transverse-colon|liver|pancreas)$/.test(n.getName())).map((n) => organTree(read(n)));
+      each(doc, (node, id) => {
+        const m = read(node), c = mend(m), sheet = /omentum|mesocolon|mesentery/.test(id), segment = /segment-of-liver/.test(id);
+        if (sheet && lift(m, organs)) shade(m, 70);
+        if (segment) lift(m, [liver], -0.7 * MM);
+        if (c || sheet || segment || m.mended) write(doc, node, m);
+      });
+    });
     await pack(tier, 'nerves', (doc) => each(doc, (node, id) => { if (!FACETED.test(id)) return; const m = read(node); shade(m, 50); write(doc, node, m); }));
   }
   const file = path.join(models, '../data/catalog.json');
