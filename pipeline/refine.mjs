@@ -6,7 +6,7 @@
 //
 //   0  seams between bone and cartilage, or flesh and tendon, along which the optimizer kept different points on
 //      either side: both sides get the same points, so that no background shines through
-//   1  bones, joints and skin: edges that turn a corner are split and the new points moved out onto the curve
+//   1  bones, joints, vessels, nerves and organs: edges that turn a corner are split and the new points moved out onto the curve
 //      that the normals at both ends describe (the edge rule of PN triangles, Vlachos et al. 2001)
 //   2  ligaments that are boxes: rounded, with ends that run out into the bone
 //   3  sheets shaded facet by facet: one smooth surface, except across real edges
@@ -17,6 +17,7 @@
 //   7  where the transverse colon and the folds of peritoneum cut into the organs that they lie on, they are lifted off;
 //      the segments of the liver lie just below its surface instead of in it
 //   8  normals without a length, which are drawn as black dots, are worked out anew
+//   9  the pieces of a vessel, a nerve or an airway get the same points where one goes over into the next
 //
 // A file that has been through this carries `refined` in its extras and is left alone.
 //   npm i --no-save @gltf-transform/core @gltf-transform/extensions meshoptimizer
@@ -38,9 +39,9 @@ const MM = 0.001, RAD = Math.PI / 180;
 
 // how far (mm) an edge may stay off the curve before it is split, and the number of passes; triangles of a band
 const TIERS = {
-  ultra: { dir: 'ultra/', skeleton: [0.09, 3], joints: [0.15, 3], skin: [0.2, 2], band: 800 },
-  high: { dir: '', skeleton: [0.17, 2], joints: [0.25, 2], skin: [0.35, 1], band: 260 },
-  lite: { dir: 'lite/', skeleton: [0.35, 1], joints: [0.5, 1], skin: [0.8, 1], band: 70 },
+  ultra: { dir: 'ultra/', skeleton: [0.09, 3], joints: [0.15, 3], soft: [0.15, 2], band: 800 },
+  high: { dir: '', skeleton: [0.17, 2], joints: [0.25, 2], soft: [0.3, 2], band: 260 },
+  lite: { dir: 'lite/', skeleton: [0.35, 1], joints: [0.5, 1], soft: [0.6, 1], band: 70 },
 };
 /** sheets whose triangles each have their own normal in the source */
 const FACETED = /^(external-abdominal-oblique-muscle|multifidus-thoracis-muscle|anterior-intermuscular-septum-of-leg|interspinous-ligaments|intra-articular-ligament-of-head-of-rib|spinal-dura)(-[lr])?$/;
@@ -132,6 +133,28 @@ function split(m, want) {
   }
 }
 
+/** Puts points on edges and divides the triangles there. `add`: "primitive:from:to" -> the points in order, for both directions. */
+function insert(m, add) {
+  m.prims.forEach((pr, k) => {
+    const { w, N, A, I } = pr, out = [], made = new Map();
+    const corner = (i, j, p) => { // a corner at point p on the edge between corners i and j
+      const key = `${Math.min(i, j)}:${Math.max(i, j)}:${p}`;
+      if (!made.has(key)) { const u = len(sub(m.P[p], m.P[w[i]])), v = len(sub(m.P[p], m.P[w[j]])), f = u / (u + v || 1); made.set(key, w.push(p) - 1); N.push(unit([0, 1, 2].map((q) => N[i][q] * (1 - f) + N[j][q] * f))); A.push(A[i] * (1 - f) + A[j] * f); }
+      return made.get(key);
+    };
+    const cut = (tri, on) => { // `on`: the points to put on each of the three edges
+      const e = on.findIndex((x) => x.length);
+      if (e < 0) { out.push(...tri); return; }
+      const [a, b, c] = [tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]], mid = on[e].length >> 1, v = corner(a, b, on[e][mid]);
+      cut([a, v, c], [on[e].slice(0, mid), [], on[(e + 2) % 3]]);
+      cut([v, b, c], [on[e].slice(mid + 1), on[(e + 1) % 3], []]);
+    };
+    const n = I.length;
+    for (let t = 0; t < n; t += 3) { const q = [I[t], I[t + 1], I[t + 2]]; cut(q, [0, 1, 2].map((c) => add.get(`${k}:${w[q[c]]}:${w[q[(c + 1) % 3]]}`) ?? [])); }
+    pr.I = out;
+  });
+}
+
 /**
  * 0: closes the cracks between two tissues of one mesh. Where the optimizer thinned out the border, one side runs
  * straight past a point of the other. Both sides of such a crack get all points of the two; points that nearly
@@ -189,24 +212,7 @@ function seams(m, fill = false) {
     closed++;
   }
   if (!closed || fill) return closed;
-  m.prims.forEach((pr, k) => {
-    const { w, N, A, I } = pr, out = [], made = new Map();
-    const corner = (i, j, p) => { // a corner at point p on the edge between corners i and j
-      const key = `${Math.min(i, j)}:${Math.max(i, j)}:${p}`;
-      if (!made.has(key)) { const u = len(sub(m.P[p], m.P[w[i]])), v = len(sub(m.P[p], m.P[w[j]])), f = u / (u + v || 1); made.set(key, w.push(p) - 1); N.push(unit([0, 1, 2].map((q) => N[i][q] * (1 - f) + N[j][q] * f))); A.push(A[i] * (1 - f) + A[j] * f); }
-      return made.get(key);
-    };
-    const cut = (tri, on) => { // `on`: the points to put on each of the three edges
-      const e = on.findIndex((x) => x.length);
-      if (e < 0) { out.push(...tri); return; }
-      const [a, b, c] = [tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]], mid = on[e].length >> 1, v = corner(a, b, on[e][mid]);
-      cut([a, v, c], [on[e].slice(0, mid), [], on[(e + 2) % 3]]);
-      cut([v, b, c], [on[e].slice(mid + 1), on[(e + 1) % 3], []]);
-    };
-    const n = I.length;
-    for (let t = 0; t < n; t += 3) { const q = [I[t], I[t + 1], I[t + 2]]; cut(q, [0, 1, 2].map((c) => add.get(`${k}:${w[q[c]]}:${w[q[(c + 1) % 3]]}`) ?? [])); }
-    pr.I = out;
-  });
+  insert(m, add);
   for (const pr of m.prims) {
     pr.w = pr.w.map((i) => { while (same[i] !== i) i = same[i]; return i; });
     const I = []; for (let t = 0; t < pr.I.length; t += 3) { const [a, b, c] = [pr.w[pr.I[t]], pr.w[pr.I[t + 1]], pr.w[pr.I[t + 2]]]; if (a !== b && b !== c && c !== a) I.push(pr.I[t], pr.I[t + 1], pr.I[t + 2]); }
@@ -220,6 +226,86 @@ function mend(m) {
   let n = 0;
   if (m.prims.length > 1) { for (let k = 0, c = 1; k < 5 && c; k++) n += c = seams(m); n += seams(m, true); }
   return n;
+}
+
+/** The open ends of a mesh: closed chains of edges that have a triangle on one side only. */
+function rings(m) {
+  const id = (a, b) => a * 4294967296 + b, have = new Set(), next = new Map(), out = [];
+  for (const { w, I } of m.prims) for (let t = 0; t < I.length; t += 3) for (let c = 0; c < 3; c++) have.add(id(w[I[t + c]], w[I[t + (c + 1) % 3]]));
+  m.prims.forEach(({ w, I }, k) => { for (let t = 0; t < I.length; t += 3) for (let c = 0; c < 3; c++) { const a = w[I[t + c]], b = w[I[t + (c + 1) % 3]]; if (a !== b && !have.has(id(b, a))) next.set(a, next.has(a) ? null : { b, k }); } });
+  const seen = new Set();
+  for (const start of next.keys()) {
+    if (seen.has(start)) continue;
+    const at = [], k = [];
+    let i = start;
+    while (next.get(i) && !seen.has(i)) { seen.add(i); at.push(i); k.push(next.get(i).k); i = next.get(i).b; }
+    if (i !== start || at.length < 3) continue;
+    const c = [0, 1, 2].map((j) => at.reduce((x, q) => x + m.P[q][j], 0) / at.length);
+    out.push({ m, at, k, c, r: at.reduce((x, q) => x + len(sub(m.P[q], c)), 0) / at.length });
+  }
+  return out;
+}
+
+/**
+ * 9: a vessel is made of several pieces, and where one goes over into the next their ends have different corners, so
+ * that a thin dark line shows. Both ends get the same points and normals. Returns the number of joints that were closed.
+ */
+function dock(meshes) {
+  const ends = meshes.flatMap(rings).filter((e) => e.r > 0.7 * MM), done = new Set();
+  let closed = 0;
+  const pairs = [];
+  for (let x = 0; x < ends.length; x++) for (let y = x + 1; y < ends.length; y++) {
+    const A = ends[x], B = ends[y], r = Math.max(A.r, B.r), off = (len(sub(A.c, B.c)) + Math.abs(A.r - B.r)) / r;
+    if (A.m !== B.m && off < 0.45) pairs.push([off, A, B]);
+  }
+  // the best match first: at some places three pieces end in the same ring
+  for (const [, A, B] of pairs.sort((u, v) => u[0] - v[0])) {
+    if (done.has(A) || done.has(B)) continue;
+    const p = A.at.map((i) => A.m.P[i]), n = p.length, side = p.map((q, i) => len(sub(p[(i + 1) % n], q)));
+    // every corner of B is set down on the edge line of A
+    const near = B.at.map((i) => {
+      let best = [9];
+      for (let e = 0; e < n; e++) {
+        const d = sub(p[(e + 1) % n], p[e]), v = sub(B.m.P[i], p[e]), t = Math.max(0, Math.min(1, dot(v, d) / (dot(d, d) || 1))), q = p[e].map((c, j) => c + d[j] * t), h = len(sub(B.m.P[i], q));
+        if (h < best[0]) best = [h, e, t, q];
+      }
+      return best;
+    });
+    if (Math.max(...near.map((q) => q[0])) > Math.max(0.6 * MM, 0.3 * A.r)) continue;
+    // place along A, in corners; one that is close to a corner takes it
+    const place = near.map(([, e, t]) => (t * side[e] < 0.22 * side[e] ? e : t > 0.78 ? (e + 1) % n : e + t));
+    // B runs the other way round
+    let turns = 0;
+    for (let i = 0; i < place.length; i++) { const d = place[(i + 1) % place.length] - place[i]; if (d > n / 2 || (d < 0 && d > -n / 2)) turns++; }
+    if (turns < place.length - 2 || new Set(place).size !== place.length) continue;
+    done.add(A).add(B);
+    A.m.docked = B.m.docked = true;
+    closed++;
+    const on = (s) => { const e = Math.floor(s), f = s - e; return p[e % n].map((c, j) => c + (p[(e + 1) % n][j] - c) * f); };
+    B.at.forEach((i, j) => { B.m.P[i] = on(place[j]); });
+    const addA = new Map(), addB = new Map(), both = (add, k, a, b, list) => { add.set(`${k}:${a}:${b}`, list); add.set(`${k}:${b}:${a}`, [...list].reverse()); };
+    for (let e = 0; e < n; e++) {
+      const inner = place.filter((s) => s > e && s < e + 1).sort((u, v) => u - v).map((s) => A.m.P.push(on(s)) - 1);
+      if (inner.length) both(addA, A.k[e], A.at[e], A.at[(e + 1) % n], inner);
+    }
+    const taken = new Set(place);
+    for (let i = 0; i < place.length; i++) {
+      const j = (i + 1) % place.length, from = place[i], to = place[j], span = ((from - to) % n + n) % n, inner = [];
+      for (let e = Math.ceil(from - 1); e > from - span; e--) { const c = ((e % n) + n) % n; if (!taken.has(c)) inner.push(B.m.P.push([...p[c]]) - 1); }
+      if (inner.length) both(addB, B.k[i], B.at[i], B.at[j], inner);
+    }
+    insert(A.m, addA);
+    insert(B.m, addB);
+    // one normal for both sides, unless there is a real edge
+    const corners = new Map();
+    for (const { m } of [A, B]) for (const pr of m.prims) pr.w.forEach((i, c) => { const q = m.P[i]; if (len(sub(q, A.c)) > 1.6 * A.r) return; const key = q.map((v) => Math.round(v / 2e-7)).join(); (corners.get(key) ?? corners.set(key, []).get(key)).push([m, pr, c]); });
+    for (const list of corners.values()) {
+      if (!list.some((q) => q[0] === A.m) || !list.some((q) => q[0] === B.m)) continue;
+      const sum = unit(list.reduce((v, [, pr, c]) => v.map((u, j) => u + pr.N[c][j]), [0, 0, 0]));
+      if (list.every(([, pr, c]) => dot(pr.N[c], sum) > 0.6)) for (const [, pr, c] of list) pr.N[c] = sum;
+    }
+  }
+  return closed;
 }
 
 /** Middle of an edge on the curve that the normals at its ends describe, and how far that is off the straight line. */
@@ -444,7 +530,7 @@ function organTree(m) {
 }
 
 const triangles = (doc) => doc.getRoot().listMeshes().reduce((s, m) => s + m.listPrimitives().reduce((v, p) => v + p.getIndices().getCount() / 3, 0), 0);
-export { io, models, TIERS, FACETED, SLAB, read, write, mend, round, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
+export { io, models, TIERS, FACETED, SLAB, read, write, mend, round, rings, dock, split, shade, parts, band, boneTree, pointNormals, triangles, att, MM, RAD, sub, dot, cross, len, unit };
 
 // ------------------------------------------------------------------ run
 async function pack(tier, name, change) {
@@ -536,19 +622,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       write(doc, node, m);
     }));
     await pack(tier, 'viscera', (doc) => {
-      const find = (id) => doc.getRoot().listNodes().find((n) => n.getName() === id), colon = read(find('transverse-colon'));
-      lift(colon, [organTree(read(find('stomach')))], 1.3 * MM);
-      write(doc, find('transverse-colon'), colon);
-      const liver = organTree(read(find('liver')));
-      const organs = doc.getRoot().listNodes().filter((n) => /^(stomach|duodenum|jejunum|transverse-colon|liver|pancreas)$/.test(n.getName())).map((n) => organTree(read(n)));
+      const organ = new Map();
+      each(doc, (node, id) => { const m = read(node); mend(m); round(m, t.soft); organ.set(id, m); });
+      console.log(tier, 'viscera', dock([...organ].filter(([id]) => /bronch|trachea|colon|caecum|ileum|jejunum|duodenum|oesophagus|ureter|urethra|duct/.test(id)).map((x) => x[1])), 'joints closed');
+      lift(organ.get('transverse-colon'), [organTree(organ.get('stomach'))], 1.3 * MM);
+      const liver = organTree(organ.get('liver'));
+      const under = ['stomach', 'duodenum', 'jejunum', 'transverse-colon', 'liver', 'pancreas'].filter((id) => organ.has(id)).map((id) => organTree(organ.get(id)));
       each(doc, (node, id) => {
-        const m = read(node), c = mend(m), sheet = /omentum|mesocolon|mesentery/.test(id), segment = /segment-of-liver/.test(id);
-        if (sheet && lift(m, organs)) shade(m, 70);
-        if (segment) lift(m, [liver], -0.7 * MM);
-        if (c || sheet || segment || m.mended) write(doc, node, m);
+        const m = organ.get(id);
+        if (/omentum|mesocolon|mesentery/.test(id) && lift(m, under)) shade(m, 70);
+        if (/segment-of-liver/.test(id)) lift(m, [liver], -0.7 * MM);
+        write(doc, node, m);
       });
     });
-    await pack(tier, 'nerves', (doc) => each(doc, (node, id) => { if (!FACETED.test(id)) return; const m = read(node); shade(m, 50); write(doc, node, m); }));
+    await pack(tier, 'vessels', (doc) => {
+      const kind = new Map();
+      each(doc, (node) => { const m = read(node), k = m.prims[0].pr.getMaterial().getName(), n = m.P.length; round(m, t.soft); (kind.get(k) ?? kind.set(k, []).get(k)).push([node, m, m.P.length > n]); });
+      for (const [k, list] of kind) { console.log(tier, 'vessels', k, dock(list.map((x) => x[1])), 'joints closed'); for (const [node, m, changed] of list) if (changed || m.docked) write(doc, node, m); }
+    });
+    await pack(tier, 'nerves', (doc) => {
+      const all = [];
+      each(doc, (node, id) => { const m = read(node), n = m.P.length, flat = FACETED.test(id); if (flat) shade(m, 50); round(m, t.soft); all.push([node, m, flat || m.P.length > n]); });
+      console.log(tier, 'nerves', dock(all.map((x) => x[1])), 'joints closed');
+      for (const [node, m, changed] of all) if (changed || m.docked) write(doc, node, m);
+    });
   }
   const file = path.join(models, '../data/catalog.json');
   if (!process.env.DRY && fs.existsSync(file)) {

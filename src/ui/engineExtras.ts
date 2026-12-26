@@ -1,5 +1,6 @@
 // Optional parts of the engine contract (docs/ENGINE_API.md): context-loss events, effect switches and the
 // colours of the landmark areas. Every access is guarded, so the interface simply hides what is missing.
+import * as THREE from 'three';
 import type { Engine } from '../engine/Engine';
 import type { LandmarkRec } from '../data/types';
 import type { Effects, Quality } from './ctx';
@@ -121,4 +122,10 @@ export function setLandmarkAreas(e: Engine | null, list: LandmarkRec[], highligh
       /* areas are optional */
     }
   }
+}
+
+/** The room around a small joint of long bones, given a landmark on its surface. */
+export function jointRoom(e: Engine, at: LandmarkRec): THREE.Box3 {
+  const p = e.worldPointOn(at.on, new THREE.Vector3(...at.p));
+  return new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(0.09, 0.09, 0.09));
 }

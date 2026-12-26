@@ -2,6 +2,7 @@ import type { DB } from '../data/db';
 import type { Bi, ClinicalCase, ContentEntry, LandmarkRec, PackId, StructureRec } from '../data/types';
 import { layerOf, type LayerId, type RegionId } from '../engine/layers';
 import { JOINT_NAMES, MOVEMENTS, type JointId, type MovementDef, type MovementId } from '../engine/motionTable';
+import { JOINT_SITES } from '../data/joints';
 import { norm } from '../data/text';
 import { getCard } from './srs';
 
@@ -31,6 +32,8 @@ export interface Question {
   oneOf?: string[];
   /** Name shown on the placard when the plain Latin name is not enough (a lung segment needs its side). */
   label?: string;
+  /** A small joint shown by its long bones: the landmark on its surface that the view closes in on. */
+  near?: LandmarkRec;
   /** Clinical case: the vignette this question shows. */
   case?: ClinicalCase;
   /** Meshes shown once the question is answered (clinical cases). */
@@ -157,11 +160,13 @@ function factQuestions(db: DB, deck: string, keys: string[], types: QType[], lay
     const c = db.content.get(key);
     if (!c?.quiz) continue;
     const ids = meshesFor(db, key, 'r');
+    // a joint shown by its bones is asked without the ligaments that would cover it
+    const seen: LayerId[] = JOINT_SITES[key] ? ['skeleton'] : layers;
     for (const t of types) {
       const ans = c.quiz[QUIZ_FIELD[t] ?? t];
       if (!ans?.length) continue;
       out.push({
-        id: `${t}:${key}`, type: t, key, ids, side: 'r', answers: ans, display: ans[0], layers, packs,
+        id: `${t}:${key}`, type: t, key, ids, near: db.siteOf(key), side: 'r', answers: ans, display: ans[0], layers: seen, packs,
         ghost: layers.some((l) => GHOSTED.includes(l)), region, deck, group: group?.(key) ?? (c.facts?.group as Bi | undefined)?.en ?? c.kind, kind: c.kind,
       });
     }
@@ -200,8 +205,8 @@ function listQuestions(db: DB, deck: string, keys: string[], type: 'articulates'
     const { main, all } = splitNames(c?.facts?.[type === 'articulates' ? 'articulates' : 'ligaments']);
     if (!c || !main.length) continue;
     out.push({
-      id: `${type}:${key}`, type, key, ids: meshesFor(db, key, 'r'), side: 'r', answers: all, display: main.join(', '), oneOf: main,
-      layers, packs, ghost: false, region, deck, group: c.kind, kind: c.kind,
+      id: `${type}:${key}`, type, key, ids: meshesFor(db, key, 'r'), near: db.siteOf(key), side: 'r', answers: all, display: main.join(', '), oneOf: main,
+      layers: JOINT_SITES[key] ? ['skeleton'] : layers, packs, ghost: false, region, deck, group: c.kind, kind: c.kind,
     });
   }
   return out;

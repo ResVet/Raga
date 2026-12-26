@@ -1,4 +1,5 @@
 import type { AttachmentRec, ClinicalCase, ContentEntry, Definition, GroupRec, LandmarkRec, StructureRec } from './types';
+import { JOINT_SITES } from './joints';
 import { editDistance, norm, slug } from './text';
 
 export interface SearchItem {
@@ -17,6 +18,12 @@ const json = async <T,>(url: string): Promise<T> => {
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.json() as Promise<T>;
 };
+
+// paired bones that the texts name in the plural
+const PLURALS = [
+  ['Ossa palatina', 'Os palatinum'], ['Ossa parietalia', 'Os parietale'], ['Ossa temporalia', 'Os temporale'], ['Ossa lacrimalia', 'Os lacrimale'],
+  ['Ossa zygomatica', 'Os zygomaticum'], ['Ossa nasalia', 'Os nasale'], ['Conchae nasales inferiores', 'Concha nasalis inferior'], ['Maxillae', 'Maxilla'],
+];
 
 export class DB {
   base: string;
@@ -39,6 +46,7 @@ export class DB {
   private i18n: Record<string, Record<string, string>> | null = null;
   private parents = new Map<string, string | null>();
   private parts: Map<string, StructureRec[]> | null = null;
+  private names: Map<string, string> | null = null;
 
   constructor(base: string) {
     this.base = base;
@@ -155,9 +163,32 @@ export class DB {
   idsForKey(key: string): string[] {
     const direct = this.byKey.get(key);
     if (direct?.length) return direct.map((s) => s.id);
-    const g = this.groupByKey.get(key);
-    if (g) return this.groupMembers.get(g) ?? [];
-    return [];
+    const members = this.groupMembers.get(this.groupByKey.get(key) ?? '');
+    if (members?.length) return members;
+    return (JOINT_SITES[key]?.bones ?? []).flatMap((b) => this.byKey.get(b)?.map((s) => s.id) ?? []);
+  }
+
+  /** For a small joint shown by its long bones: the landmark on the joint surface, on the side that is asked for. */
+  siteOf(key: string, side: 'l' | 'r' = 'r'): LandmarkRec | undefined {
+    const at = JOINT_SITES[key]?.at;
+    return at ? this.lmByKey.get(at)?.find((l) => l.side === side) : undefined;
+  }
+
+  /** The entry with exactly this Latin name, for links from one entry to another. */
+  keyOf(name: string): string | undefined {
+    if (!this.names) {
+      const m = new Map<string, string>();
+      const add = (s: string, key: string) => {
+        const n = norm(s);
+        if (n && !m.has(n)) m.set(n, key);
+      };
+      // the search lists structures first, then groups, landmarks and what is only written about
+      for (const it of this.search) add(it.la, it.key);
+      for (const it of this.search) for (const a of it.alt) add(a, it.key);
+      for (const [many, one] of PLURALS) if (m.has(norm(one))) add(many, m.get(norm(one))!);
+      this.names = m;
+    }
+    return this.names.get(norm(name).replace(/ contralateral(e|is)$/, ''));
   }
 
   /** Accepted Latin answers for a concept key (and its parent, when asked about a part). */
@@ -229,7 +260,8 @@ export class DB {
       mk('group', g.k, members, 'group');
     }
     for (const [k, list] of this.lmByKey) mk('landmark', k, [...new Set(list.map((l) => l.on))], 'landmark');
-    for (const [k, c] of this.content) if (!this.byKey.has(k) && !this.lmByKey.has(k) && !this.groupByKey.has(k)) mk('concept', k, [], c.kind);
+    // what is only written about, and joints that stand for the bones that meet there
+    for (const [k, c] of this.content) if (!seen.has('group:' + k) && !this.byKey.has(k) && !this.lmByKey.has(k)) mk('concept', k, this.idsForKey(k), c.kind);
     this.search = items;
   }
 

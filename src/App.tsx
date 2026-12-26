@@ -6,6 +6,7 @@ import { STRINGS, fmt } from './i18n';
 import { Ctx, loadSettings, saveSettings, setNotice, takeNotice, TIER_EFFECTS, type AppCtx, type AtlasState, type Effects, type Selection, type Settings } from './ui/ctx';
 import { LAYERS, REGIONS, layerOf, type LayerId, type RegionId } from './engine/layers';
 import type { LandmarkRec, PackId, StructureRec } from './data/types';
+import { JOINT_SITES } from './data/joints';
 import { Header, tierName, type Mode } from './ui/Header';
 import { lowerTier } from './ui/tier';
 import { Search } from './ui/Search';
@@ -21,7 +22,7 @@ import { SettingsDialog } from './ui/Settings';
 import { Mark } from './ui/icons';
 import { regionBoxes, inRegion } from './ui/regions';
 import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
-import { applyEffects, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
+import { applyEffects, jointRoom, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
 import { clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
 import type { JointId } from './engine/motionTable';
 import { COMPACT_QUERY, LOW_QUERY, useMedia } from './ui/hooks';
@@ -327,16 +328,21 @@ export default function App() {
       o.root.updateMatrixWorld(true);
       const bent = engine.motion.isSoft(o);
       const w = world ?? (bent ? engine.motion.boxNow(o)!.getCenter(new THREE.Vector3()) : engine.worldPointOn(id, o.center));
-      // anything but a bone can bend: remember the spot on its surface as well
-      const hold = o.rec.pack === 'skeleton' ? null : engine.motion.hold(id, w);
-      return { id, local: bent && hold ? hold.local : o.root.worldToLocal(w.clone()), surface: !!world, hold };
+      // a nerve or a rib does not pass through the middle of its own box: the line ends on the nearest spot of its surface
+      const near = engine.motion.hold(id, w);
+      // anything but a bone can bend, so the spot is remembered as a point of the surface as well
+      return { id, local: near && (bent || !world) ? near.local : o.root.worldToLocal(w.clone()), surface: !!world, hold: o.rec.pack === 'skeleton' ? null : near };
     };
     const pp = pickPoint.current;
     pickPoint.current = null;
     if (sel.type === 'structure') setAnchor(make(sel.id, pp && pp.id === sel.id ? pp.p : null));
     else if (sel.type === 'landmark') setAnchor(make(sel.lm.on, engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p))));
-    else setAnchor(sel.ids[0] ? make(sel.ids[0], null) : null);
-  }, [sel, engine]);
+    else {
+      const at = sel.ids.length ? db?.siteOf(sel.key) : undefined;
+      if (at) setAnchor(make(at.on, engine.worldPointOn(at.on, new THREE.Vector3(...at.p))));
+      else setAnchor(sel.ids[0] ? make(sel.ids[0], null) : null);
+    }
+  }, [sel, engine, db]);
 
   // clips the selected muscle or joint can play
   const selClips = useMemo((): MotionClip[] => {
@@ -553,6 +559,14 @@ export default function App() {
     setIsolate((v) => (v?.length === 1 && v[0] === id ? null : v));
   }, [sel]);
 
+  // an X-ray view that came on by itself ends with the structure it was for
+  const through = useRef(false);
+  useEffect(() => {
+    if (!through.current) return;
+    through.current = false;
+    setAtlas((a) => ({ ...a, xray: false }));
+  }, [sel]);
+
   /** Flies to a landmark. Where other bones stand in the way its own bone is shown alone. */
   const goLandmark = (lm: LandmarkRec, dist: number, outwards = false) => {
     if (!engine) return;
@@ -563,6 +577,26 @@ export default function App() {
       alone.current = lm.on;
       setIsolate([lm.on]);
     }
+  };
+
+  /** Frames structures from their clearest side; a small joint of long bones is looked at from close by. */
+  const flyToIds = (ids: string[], pad: number, key?: string) => {
+    if (!engine) return;
+    const site = key ? JOINT_SITES[key] : undefined, at = site && db?.siteOf(key!);
+    const dir = site ? new THREE.Vector3(...site.from) : engine.bestSide(ids);
+    // a deep nerve or vessel under the muscles: what lies over it is faded until something else is chosen
+    const view = dir ?? engine.camera.position.clone().sub(engine.controls.target);
+    if (!loadedClip && !isolate && engine.visibleShare(ids, view) < 0.2)
+      setAtlas((a) => {
+        if (a.xray) return a;
+        through.current = true;
+        return { ...a, xray: true };
+      });
+    if (at) return engine.frameBox(jointRoom(engine, at), { pad, dir });
+    // a short piece of a vessel or nerve means little without what is around it
+    const o = ids.length === 1 ? engine.objects.get(ids[0]) : undefined;
+    const least = o && (o.layer === 'arteries' || o.layer === 'veins' || o.layer === 'nerves') ? 0.055 / Math.max(o.radius, 0.004) : 0;
+    engine.frameIds(ids, { pad: Math.max(pad, least), dir });
   };
 
   const pickSearch = async (it: SearchItem) => {
@@ -597,7 +631,7 @@ export default function App() {
     if (it.type === 'structure' && ids.length === 1) setSel({ type: 'structure', id: ids[0] });
     else setSel({ type: 'concept', key: it.key, ids });
     setSheet('half');
-    window.setTimeout(() => engine.frameIds(ids, { pad: compact ? 1.25 : 1.7, dir: engine.bestSide(ids) }), 60);
+    window.setTimeout(() => flyToIds(ids, compact ? 1.25 : 1.7, it.key), 60);
   };
 
   const onKey = (key: string) => {
@@ -615,6 +649,61 @@ export default function App() {
     if (it) pickSearch(it);
     else setSel({ type: 'concept', key, ids: [] });
   };
+
+  /** Opens one mesh: its layer is shown and the camera goes there. */
+  const openStructure = (id: string) => {
+    const rec = db?.byId.get(id);
+    if (!rec) return;
+    if (modeRef.current !== 'atlas' && modeRef.current !== 'motion') setMode('atlas');
+    revealIds([id]);
+    void showLayerFor(rec)
+      .then(() => {
+        setSel({ type: 'structure', id });
+        setSheet('half');
+        window.setTimeout(() => flyToIds([id], compact ? 1.25 : 1.7), 60);
+      })
+      .catch(() => toast(t.layerFailed));
+  };
+
+  // an address that is typed or followed while the page is open
+  const openHash = useRef(() => {});
+  openHash.current = () => {
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    const s = h.get('s'), k = h.get('k'), m = h.get('m');
+    if (s) openStructure(s);
+    else if (k) setLinkKey({ key: k, on: h.get('on') });
+    if (m) setLinkClip(m);
+  };
+  useEffect(() => {
+    const on = () => openHash.current();
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+
+  // the entries a reader came from while following links in the tag; picking something elsewhere starts anew
+  const [trail, setTrail] = useState<NonNullable<Selection>[]>([]);
+  const linked = useRef(false);
+  useEffect(() => {
+    if (!linked.current) setTrail((v) => (v.length ? [] : v));
+    linked.current = false;
+  }, [sel]);
+  const follow = (go: () => void) => {
+    if (!sel) return go();
+    linked.current = true;
+    setTrail((v) => [...v.slice(-30), sel]);
+    go();
+  };
+  const goBack = () => {
+    const last = trail[trail.length - 1];
+    if (!last || !db) return;
+    linked.current = true;
+    setTrail(trail.slice(0, -1));
+    if (last.type === 'landmark') onLandmark(last.lm.k, last.lm.on);
+    else if (last.type === 'concept') onKey(last.key);
+    else openStructure(last.id);
+  };
+  const cameFrom = (s: NonNullable<Selection> | undefined) =>
+    !s || !db ? null : s.type === 'landmark' ? db.latin(s.lm.k) : s.type === 'concept' ? db.latin(s.key) : db.latin(db.byId.get(s.id)?.k ?? s.id);
 
   const onLandmark = (key: string, boneId: string) => {
     if (!db || !engine) return;
@@ -658,7 +747,7 @@ export default function App() {
     if (sel.type === 'landmark') {
       const p = engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p));
       engine.framePoint(p, new THREE.Vector3(...sel.lm.n), 0.16);
-    } else engine.frameIds(selIds, { pad: compact ? 1.25 : 1.6, dir: engine.bestSide(selIds) });
+    } else flyToIds(selIds, compact ? 1.25 : 1.6, sel.type === 'concept' ? sel.key : undefined);
   };
 
   const isolateSel = () => {
@@ -770,7 +859,7 @@ export default function App() {
     setLinkKey(null);
     const bone = on ? db.byId.get(on) : undefined;
     if (bone) void showLayerFor(bone).then(() => onLandmark(key, bone.id));
-    else if (db.content.has(key) || db.byKey.has(key)) onKey(key);
+    else if (db.search.some((x) => x.key === key)) onKey(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkKey, boot.done, db, engine]);
 
@@ -832,9 +921,11 @@ export default function App() {
       onFocus={focusSel}
       onIsolate={isolateSel}
       onHide={hideSel}
-      onKey={onKey}
-      onLandmark={onLandmark}
+      onKey={(k) => follow(() => onKey(k))}
+      onLandmark={(k, on) => follow(() => onLandmark(k, on))}
       onLandmarkHover={onLandmarkHover}
+      from={cameFrom(trail[trail.length - 1])}
+      onBack={goBack}
       attachOn={attachOn}
       onToggleAttach={() => setAttachOn((v) => !v)}
       onQuiz={(k) => {

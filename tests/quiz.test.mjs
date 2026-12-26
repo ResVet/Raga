@@ -8,7 +8,7 @@ globalThis.localStorage = {
   removeItem: (k) => void store.delete(k),
 };
 
-const { DB, DECKS, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
+const { DB, DECKS, JOINT_SITES, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
 
 const data = (f) => JSON.parse(readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
 const db = new DB('/');
@@ -34,7 +34,7 @@ for (const d of DECKS) {
   for (const q of qs) {
     const ok = q.answers.length > 0 && !!q.display && q.packs.length > 0 && q.layers.length > 0 && d.types.includes(q.type) && q.deck === d.id;
     if (!ok) check(false, `${d.code}: ${q.id} is incomplete`);
-    if (q.type !== 'case' && !q.landmark && q.type !== 'joint' && q.type !== 'axes' && q.type !== 'ligament' && !q.ids.length) check(false, `${d.code}: ${q.id} has no mesh to show`);
+    if (q.type !== 'case' && !q.landmark && !q.ids.length) check(false, `${d.code}: ${q.id} has no mesh to show`);
   }
   console.log(`ok   ${d.code.padEnd(4)} ${String(qs.length).padStart(4)} questions`);
 }
@@ -88,6 +88,26 @@ for (const d of DECKS) {
 check(withOptions > 2300, `most questions have options (${withOptions})`);
 check(typedOnly < 30, `few questions fall back to typing (${typedOnly})`);
 console.log(`ok   options for ${withOptions} questions, ${typedOnly} typed only`);
+
+// ---------------------------------------------------------------- joints shown by their bones
+for (const [key, site] of Object.entries(JOINT_SITES)) {
+  if (!db.content.get(key)) check(false, `${key}: a joint without a text`);
+  for (const b of site.bones) if (!db.byKey.has(b)) check(false, `${key}: no bone ${b}`);
+  if (site.at && !site.bones.includes(db.byId.get(db.siteOf(key)?.on)?.k)) check(false, `${key}: the landmark is not on one of its bones`);
+  if (db.idsForKey(key).length < site.bones.length) check(false, `${key}: the model has parts of its own for this joint`);
+}
+const named = [...db.content.values()].filter((c) => c.kind === 'joint' && c.facts?.surfaces);
+const lost = named.filter((c) => !db.idsForKey(c.key).length && !db.partsOf(c.key).length).map((c) => c.key);
+check(!lost.length, `every joint with joint surfaces can be shown on the model ${lost.join(' ')}`);
+
+// ---------------------------------------------------------------- links between entries
+let links = 0, dead = 0;
+for (const c of db.content.values())
+  for (const f of ['articulates', 'motor', 'ligaments', 'branches', 'blood']) for (const n of c.facts?.[f] ?? []) if (db.keyOf(n.replace(/\s*\(.*$/, ''))) links++;
+for (const c of db.content.values())
+  for (const f of ['parts', 'shapes', 'joint', 'muscle', 'part_of']) for (const k of [c.facts?.[f] ?? []].flat()) if (!db.search.some((s) => s.key === k)) { dead++; check(false, `${c.key}: ${f} leads to ${k}, which does not exist`); }
+check(links > 1150, `names in the facts lead to their entries (${links})`);
+check(db.keyOf('Nervus musculocutaneus') === 'musculocutaneous-nerve' && db.keyOf('Ossa parietalia') === 'parietal-bone', 'a name leads to its own entry');
 
 // ---------------------------------------------------------------- clinical cases
 const cases = decks.get('dx');

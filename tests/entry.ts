@@ -1,5 +1,6 @@
 // What the tests need from the app, bundled for node by `npm test`.
 export { DB } from '../src/data/db';
+export { JOINT_SITES } from '../src/data/joints';
 export * from '../src/quiz/decks';
 export * from '../src/quiz/choices';
 export * from '../src/quiz/session';

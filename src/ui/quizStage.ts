@@ -4,7 +4,9 @@ import type { Engine, Tint } from '../engine/Engine';
 import { LAYERS, type LayerId } from '../engine/layers';
 import { jointClips, type MotionClip } from '../engine/motion';
 import type { DB } from '../data/db';
+import { JOINT_SITES } from '../data/joints';
 import type { Question } from '../quiz/decks';
+import { jointRoom } from './engineExtras';
 import { idsInRegion } from './regions';
 
 const FRONT = new THREE.Vector3(0, 0.12, 1);
@@ -182,6 +184,13 @@ export function stageQuestion(engine: Engine, q: Question) {
     engine.frameVisible({ dir: FRONT });
     return;
   }
+  const site = JOINT_SITES[q.key];
+  if (site) {
+    const dir = new THREE.Vector3(...site.from);
+    if (q.near) engine.frameBox(jointRoom(engine, q.near), { dir, pad: 1.7 });
+    else engine.frameIds(q.ids, { dir, pad: 1.6 });
+    return;
+  }
   const box = new THREE.Box3();
   for (const id of q.ids) {
     const o = engine.objects.get(id);
@@ -208,10 +217,12 @@ export function stageQuestion(engine: Engine, q: Question) {
   const pad = q.layers.some((l) => l === 'muscles' || l === 'arteries' || l === 'veins' || l === 'nerves') ? 1.5 : 1.9;
   // faded structures do not hide anything; with the X-ray on, only bone can be in the way
   const solid = q.ghost ? (id: string) => engine.objects.get(id)?.layer === 'skeleton' : undefined;
-  engine.frameBox(box, { dir: clearestSide(engine, q.ids, dir, solid), pad });
+  const view = clearestSide(engine, q.ids, dir, solid);
+  // a joint between its bones, the vomer or a bronchus in the lung cannot be seen from any side: the rest is faded
+  if (engine.visibleShare(q.ids, view, solid, 60) < 0.35) engine.setXray(true, new Set(q.ids));
+  engine.frameBox(box, { dir: view, pad });
 }
 
-/** Show the answer on the model: colour the target, mark a wrong pick, bring hidden targets into view. */
 /**
  * Where a case takes place and what must stay in sight there. Structures much smaller than the longest
  * one mark the spot: a nerve that runs the length of the arm, listed with two muscles of the thumb, is a
@@ -252,6 +263,7 @@ function sideOf(engine: Engine, q: Question, place: THREE.Box3): THREE.Vector3 {
   return d.lengthSq() > 1e-5 ? d.normalize().multiplyScalar(0.8).add(new THREE.Vector3(0, 0.1, 0.35)).normalize() : FRONT.clone();
 }
 
+/** Show the answer on the model: colour the target, mark a wrong pick, bring hidden targets into view. */
 export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, pickedId: string | null) {
   const tints = new Map<string, Tint>();
   if (q.clip) {

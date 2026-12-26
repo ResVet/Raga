@@ -1219,6 +1219,30 @@ button.chip:hover {
   top: 12px;
   right: 10px;
 }
+.tag-back {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin: -6px 0 6px -7px;
+  padding: 3px 8px 3px 2px;
+  border-radius: 9px;
+  font-size: 15px;
+  color: var(--ink-1);
+}
+.tag-back svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.tag-back .latin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-back:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--ink-0);
+}
 .tag-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -1292,6 +1316,14 @@ button.chip:hover {
 }
 .fact dd .chips {
   margin-top: 4px;
+}
+.fact dd .link {
+  font: inherit;
+  color: inherit;
+}
+.fact dd .lines {
+  display: grid;
+  gap: 3px;
 }
 .dd-sub {
   font-size: 13px;
