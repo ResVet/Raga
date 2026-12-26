@@ -9,7 +9,7 @@ import { makeTissueMaterial, kindOf, KINDS, FUNCTION_COLORS, gbufferFor, makeRig
 import { landmarkKind, landmarkRadius, LANDMARK_COLORS } from './landmarks';
 export { landmarkKind, landmarkRadius, LANDMARK_COLORS, LANDMARK_KINDS, LANDMARK_KIND_LABELS, type LandmarkKind } from './landmarks';
 import type { RigUniforms } from './organic';
-import { layerOf, type LayerId } from './layers';
+import { alongOf, layerOf, type LayerId } from './layers';
 import { PostChain } from './post';
 import { makeMicrographTexture, makeBackdropMesh, coverRect } from './backdrop';
 import { Motion, clipsForKey, jointClips } from './motion';
@@ -63,6 +63,8 @@ export interface SObj {
   meshes: THREE.Mesh[];
   mats: TissueMaterial[];
   layer: LayerId | 'attachments';
+  /** more layers that it is shown with */
+  along?: LayerId[];
   box: THREE.Box3; // world, unexploded
   center: THREE.Vector3;
   radius: number;
@@ -491,6 +493,7 @@ export class Engine {
           if (!fiberAxis) fiberAxis = principalAxis(mesh);
           m.userData.org.uFiberDir.value.copy(fiberAxis);
         }
+        if (kind === 'iris') g.boundingBox!.getCenter(m.userData.org.uFiberDir.value).applyMatrix4(mesh.matrixWorld);
         m.userData.org.uRestModel.value.copy(mesh.matrixWorld);
         m.userData.org.uRestNormal.value.getNormalMatrix(mesh.matrixWorld);
         mesh.material = m;
@@ -508,6 +511,7 @@ export class Engine {
         meshes,
         mats,
         layer: layerOf(rec),
+        along: alongOf(rec),
         box,
         center: sphere.center.clone(),
         radius: sphere.radius,
@@ -517,6 +521,7 @@ export class Engine {
         restMatrix: node.matrix.clone(),
       };
       this.objects.set(rec.id, obj);
+      if (rec.on) this.attachBone.set(rec.id, rec.on);
     }
   }
 
@@ -640,7 +645,7 @@ export class Engine {
 
   private visibleFor(o: SObj) {
     if (o.layer === 'attachments') return this.attachmentsShown.has(o.rec.id);
-    if (!(this.layerOn.get(o.layer) ?? false)) return false;
+    if (!this.layerOn.get(o.layer) && !o.along?.some((l) => this.layerOn.get(l))) return false;
     if (this.hidden.has(o.rec.id)) return false;
     if (this.side !== 'both' && o.rec.side && o.rec.side !== this.side) return false;
     if (this.isolate && !this.isolate.has(o.rec.id)) return false;
@@ -669,7 +674,9 @@ export class Engine {
   }
 
   private applyLook(o: SObj) {
-    const layerOp = o.layer === 'attachments' ? 1 : this.layerOpacity.get(o.layer) ?? 1;
+    let layerOp = o.layer === 'attachments' ? 1 : this.layerOpacity.get(o.layer) ?? 1;
+    const along = o.along?.filter((l) => this.layerOn.get(l));
+    if (along?.length) layerOp = Math.max(this.layerOn.get(o.layer) ? layerOp : 0, ...along.map((l) => this.layerOpacity.get(l) ?? 1));
     const ghost = this.xray && this.focusSet !== null && !this.focusSet.has(o.rec.id) && o.layer !== 'attachments';
     const tint = o.tint === 'none' ? null : TINTS[o.tint];
     const clipping = this.clip !== null;
@@ -687,6 +694,7 @@ export class Engine {
       }
       m.opacity = op;
       m.depthWrite = !transparent || op > 0.7;
+      if (ud.kind === 'pupil') m.visible = !clipping; // cut open, the eye shows that the pupil is a hole
       o.meshes[i].castShadow = !transparent;
       const side = (clipping && !transparent) || o.rec.open || ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
       if (m.side !== side) {
@@ -778,6 +786,7 @@ export class Engine {
           d.copy(src.center).sub(this.explodePivot);
         }
         o.root.position.copy(o.basePos).addScaledVector(d, f * 1.15);
+        if (o.rec.pull) o.root.position.z += o.rec.pull * f;
       }
       o.root.updateMatrixWorld(true);
     }
@@ -1230,6 +1239,8 @@ export class Engine {
     const d = dir.clone().normalize();
     const back = d.clone().negate();
     const reach = 4;
+    // most things lie a little deep in what they touch; the coats of the eye are thinner than that
+    const slack = [...target].every((id) => this.objects.get(id)?.rec.pack === 'senses') ? 0.0002 : 0.003;
     const cover = this.getPickables().filter((m) => {
       const sid = m.userData.sid as string;
       return !target.has(sid) && (!solid || solid(sid));
@@ -1237,7 +1248,7 @@ export class Engine {
     return (p) => {
       (this.raycaster as any).firstHitOnly = true;
       this.raycaster.near = 0;
-      this.raycaster.far = reach - 0.003;
+      this.raycaster.far = reach - slack;
       this.raycaster.set(this._v.copy(p).addScaledVector(d, reach), back);
       const free = !this.raycaster.intersectObjects(cover, false).length;
       this.raycaster.far = Infinity;

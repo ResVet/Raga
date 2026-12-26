@@ -881,12 +881,12 @@ export class Motion {
         if (!m.customDepthMaterial) m.customDepthMaterial = makeRigDepthMaterial(s.o.rig);
       }
     }
-    // one piece: bones, areas on bones, muscles that ride on one bone
+    // one piece: bones, areas on bones, the eyes, muscles that ride on one bone
     const rigid: { o: SObj; seg: string }[] = [];
     const att = this.host.attachBoneMap();
     for (const o of objs.values()) {
       if (taken.has(o)) continue;
-      const seg = skel.boneSeg.get(o.rec.id) ?? (o.rec.pack === 'attachments' ? skel.boneSeg.get(att.get(o.rec.id) ?? '') : undefined);
+      const seg = skel.boneSeg.get(o.rec.id) ?? skel.boneSeg.get(att.get(o.rec.id) ?? '');
       if (seg) rigid.push({ o, seg });
     }
     if (this.track) for (const h of ['r', 'l'] as const) {

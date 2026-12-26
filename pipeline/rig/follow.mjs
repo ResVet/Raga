@@ -45,7 +45,7 @@ const kindOf = (s) => {
 };
 const groups = new Map();
 for (const s of catalog) {
-  if (s.pack === 'attachments' || bones.has(s.id) || bones.has(s.id.replace(/-l$/, '-r')) || taken.has(sideless(s.id))) continue;
+  if (s.pack === 'attachments' || s.on || bones.has(s.id) || bones.has(s.id.replace(/-l$/, '-r')) || taken.has(sideless(s.id))) continue;
   const k = kindOf(s), key = kinds[k].one ? k : s.id;
   if (!groups.has(key)) groups.set(key, { kind: kinds[k], pack: s.pack, m: [] });
   groups.get(key).m.push(s.id);

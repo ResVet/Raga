@@ -26,6 +26,8 @@ for (const tier of ['', 'ultra/', 'lite/']) {
   check(new Set(used).size === used.length, `${tier || 'high/'}attachments: every area has a mesh of its own`);
   const off = [...at].filter(([k]) => /r$/.test(k)).filter(([k, a]) => { const b = at.get(`${k.slice(0, -1)}l`); return !b || Math.hypot(a.translation[0] + b.translation[0], a.translation[1] - b.translation[1], a.translation[2] - b.translation[2]) > 0.002 || Math.abs(a.scale[0] / b.scale[0] - 1) > 0.1; });
   check(off.length === 0, `${tier || 'high/'}attachments: the left side mirrors the right one`, off.map((x) => x[0]).join(' '));
+  const wrongSide = [...at].filter(([k, a]) => /r$/.test(k) && a.translation[0] > (at.get(`${k.slice(0, -1)}l`)?.translation[0] ?? 9) + 0.001);
+  check(wrongSide.length === 0, `${tier || 'high/'}attachments: every area lies on its own side`, wrongSide.map((x) => x[0]).join(' '));
   const m = nodes(`${tier}muscles`), y = (k) => { const n = m.nodes.find((q) => q.name === k); return n.translation[1]; };
   check(y('descending-part-of-trapezius-muscle-r') > y('ascending-part-of-trapezius-muscle-r') + 0.08, `${tier || 'high/'}muscles: the descending part of the trapezius is the upper one`);
 }
@@ -60,6 +62,9 @@ for (const pack of new Set(plain.map((s) => s.pack))) {
     boxes.set(n.name, [lo, hi]);
   }
 }
+// x is negative on the right of the body: four pairs once carried each other's names
+const crossed = plain.filter((s) => { if (s.side !== 'r') return false; const a = boxes.get(s.id), b = boxes.get(s.id.replace(/-r$/, '-l')); return a && b && a[0][0] > b[0][0] + 0.001 && a[1][0] > b[1][0] + 0.001; });
+check(crossed.length === 0, 'every structure of a pair lies on its own side', crossed.map((s) => s.id).join(' '));
 const without = plain.filter((s) => !boxes.has(s.id));
 check(without.length === 0, 'every structure has a mesh', without.map((s) => s.id).join(' '));
 check(marks.every((l) => ids.has(l.on)), 'every landmark lies on a structure of the model');

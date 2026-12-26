@@ -11,7 +11,7 @@ const KIND_LABEL: Record<string, { en: string; id: string }> = {
   vessels: { en: 'Vessel', id: 'Pembuluh' }, artery: { en: 'Artery', id: 'Arteri' }, vein: { en: 'Vein', id: 'Vena' },
   nerves: { en: 'Nerve', id: 'Saraf' }, nerve: { en: 'Nerve', id: 'Saraf' }, viscera: { en: 'Organ', id: 'Organ' },
   organ: { en: 'Organ', id: 'Organ' }, lymphoid: { en: 'Lymphoid', id: 'Limfoid' }, skin: { en: 'Region', id: 'Regio' },
-  group: { en: 'Group', id: 'Kelompok' }, cartilage: { en: 'Cartilage', id: 'Kartilago' },
+  group: { en: 'Group', id: 'Kelompok' }, cartilage: { en: 'Cartilage', id: 'Kartilago' }, senses: { en: 'Sense organ', id: 'Organ indra' },
 };
 
 /** Search combobox. `overlay` is the full-width phone version, which focuses itself and can be closed. */

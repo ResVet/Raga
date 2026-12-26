@@ -1,4 +1,4 @@
-export type PackId = 'skeleton' | 'joints' | 'muscles' | 'attachments' | 'vessels' | 'nerves' | 'viscera' | 'lymphoid' | 'skin';
+export type PackId = 'skeleton' | 'joints' | 'muscles' | 'attachments' | 'vessels' | 'nerves' | 'viscera' | 'lymphoid' | 'skin' | 'senses';
 export type Side = 'l' | 'r' | null;
 export type Lang = 'en' | 'id';
 export type Vec3 = [number, number, number];
@@ -16,6 +16,10 @@ export interface StructureRec {
   variant?: boolean;
   /** has an open edge, so that both sides are drawn (pipeline/open_ends.mjs) */
   open?: boolean;
+  /** the bone that takes it along in a movement (pipeline/eyes.mjs) */
+  on?: string;
+  /** metres it moves forwards when the model is taken apart, for parts that lie inside each other */
+  pull?: number;
 }
 
 export interface GroupRec {

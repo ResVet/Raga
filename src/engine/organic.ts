@@ -70,6 +70,7 @@ attribute vec4 aNode;  // numbers of four nodes within the block of this structu
 attribute vec4 aNodeW; // their weights
 uniform float uRigOn;
 uniform float uNodeBase; // first node of the block
+uniform float uFront; // metres by which it is drawn nearer to the camera than it is
 uniform highp sampler2D uNodeTex; // three texels per node: the rows of its motion, rest to posed
 void rig_apply(inout vec3 p, inout vec3 n, vec3 fibre, out float strain){
   vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
@@ -103,6 +104,7 @@ type U<T> = { value: T };
 export interface RigUniforms {
   uRigOn: U<number>;
   uNodeBase: U<number>;
+  uFront: U<number>; // the skin hides a muscle that lies up to this far (in metres) in front of it
   uNodeTex: U<THREE.Texture | null>;
 }
 
@@ -113,7 +115,7 @@ export interface OrganicUniforms extends RigUniforms {
   uOrgStretch: U<number>;
   uOrgFine: U<number>;
   uFiberDir: U<THREE.Vector3>;
-  uMicro: U<number>; // 0 none, 1 bone porosity, 2 muscle striation, 3 tendon/ligament fibres
+  uMicro: U<number>; // 0 none, 1 bone porosity, 2 muscle striation, 3 tendon/ligament fibres, 4 iris (uFiberDir is its centre), 5 fine vessels of the sclera and retina
   uMicroAmt: U<number>;
   uMicroBump: U<number>;
   uCutColor: U<THREE.Color>;
@@ -123,6 +125,7 @@ export interface OrganicUniforms extends RigUniforms {
   uRim: U<THREE.Vector4>; // rim colour (linear) and strength
   uGlow: U<number>; // bloom amount of the rim, written to alpha
   uGlass: U<number>; // above 0 for a faded structure: how much of it is left where it is looked at face on. Its outline stays, like that of glass
+  uWet: U<number>; // 1 for clear tissue: its highlights are not thinned out with it
   uAOOn: U<number>;
   uAOStr: U<number>; // baked AO on ambient light
   uAODir: U<number>; // baked AO on direct diffuse
@@ -148,7 +151,7 @@ emptyNodes.needsUpdate = true;
 export const NODE_TEX: U<THREE.Texture | null> = { value: emptyNodes };
 
 export function makeRigUniforms(): RigUniforms {
-  return { uRigOn: { value: 0 }, uNodeBase: { value: 0 }, uNodeTex: NODE_TEX };
+  return { uRigOn: { value: 0 }, uNodeBase: { value: 0 }, uFront: { value: 0 }, uNodeTex: NODE_TEX };
 }
 
 const VERT_RIG_FULL = /* glsl */ `#include <beginnormal_vertex>
@@ -165,7 +168,11 @@ const VERT_RIG_POS = /* glsl */ `#include <begin_vertex>
   float rigStrain = 0.0;
   if (uRigOn > 0.5) rig_apply(rigWorld, rigNW, RIG_FIBRE, rigStrain);`;
 const VERT_PROJECT = /* glsl */ `vec4 mvPosition = uRigOn > 0.5 ? viewMatrix * vec4(rigWorld, 1.0) : modelViewMatrix * vec4(transformed, 1.0);
-  gl_Position = projectionMatrix * mvPosition;`;
+  gl_Position = projectionMatrix * mvPosition;
+  if (uFront > 0.0) {
+    vec4 nearer = projectionMatrix * vec4(mvPosition.xyz * (1.0 - uFront / max(length(mvPosition.xyz), 0.02)), 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+  }`;
 const VERT_WORLDPOS = /* glsl */ `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
   vec4 worldPosition = uRigOn > 0.5 ? vec4(rigWorld, 1.0) : modelMatrix * vec4(transformed, 1.0);
 #endif`;
@@ -201,7 +208,7 @@ varying float vAO;
 varying float vStrain;
 uniform float uOrgScale; uniform float uOrgVar; uniform float uOrgBump; uniform float uOrgStretch; uniform float uOrgFine;
 uniform vec3 uFiberDir; uniform float uMicro; uniform float uMicroAmt; uniform float uMicroBump;
-uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow; uniform float uGlass;
+uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow; uniform float uGlass; uniform float uWet;
 uniform float uAOOn; uniform float uAOStr; uniform float uAODir; uniform vec4 uSSS; uniform float uSSSWrap;
 uniform float uContract; uniform float uStretch; uniform vec3 uEosin; uniform vec3 uViolet; uniform float uFire;
 varying vec3 vOrgN;
@@ -233,11 +240,29 @@ float org_field(vec3 p, out float micro){
       float ridge = 1.0 - abs(org_snoise(qs * f * 0.42 + 11.0));
       micro = (fasc * 0.55 - pow(ridge, 7.0) * 0.9) * lod;
     }
-  } else {
+  } else if (uMicro < 3.5) {
     vec3 qs = p + d * along * (0.025 - 1.0);
     float f = 2400.0;
     float lod = 1.0 - smoothstep(0.3, 0.7, fp * f);
     if (lod > 0.0) micro = (org_snoise(qs * f) * 0.6 + org_snoise(qs * f * 2.3 + 5.0) * 0.25) * lod;
+  } else if (uMicro < 4.5) {
+    // the iris: fibres that run to the pupil, crypts, the ridge a third of the way out, the dark ring at the edge
+    vec2 e = p.xy - uFiberDir.xy;
+    float r = length(e) * 1000.0;
+    vec2 u = e / max(length(e), 1e-6);
+    float lod = 1.0 - smoothstep(0.12, 0.5, fp * 1000.0);
+    float fib = org_snoise(vec3(u * 11.0, r * 0.35)) * 0.45 + org_snoise(vec3(u * 27.0, r * 0.7 + 4.0)) * 0.4;
+    float crypt = smoothstep(0.3, 0.75, org_snoise(vec3(u * 4.0, r * 0.8 + 9.0)));
+    float ridge = exp(-pow((r - 3.1) * 1.9, 2.0));
+    micro = (fib - crypt * 0.45) * lod + ridge * 0.5 - smoothstep(4.7, 5.6, r) * 1.15;
+  } else {
+    float f = 330.0;
+    float lod = 1.0 - smoothstep(0.02, 0.09, fp * f);
+    if (lod > 0.0) {
+      vec3 bend = p + 0.0011 * vec3(org_snoise(p * 700.0), org_snoise(p * 700.0 + 5.0), 0.0);
+      float v = pow(1.0 - abs(org_snoise(bend * f)), 22.0) + 0.6 * pow(1.0 - abs(org_snoise(bend * f * 2.2 + 3.0)), 20.0);
+      micro = v * smoothstep(-0.1, 0.5, org_snoise(p * 210.0 + 1.7)) * lod;
+    }
   }
   return n;
 }`,
@@ -248,6 +273,7 @@ float org_field(vec3 p, out float micro){
   float orgMicro;
   float orgH = org_field(vOrgPos, orgMicro);
   diffuseColor.rgb *= 1.0 + uOrgVar * orgH + uMicroAmt * orgMicro;
+  if (uMicro > 4.5) diffuseColor.gb *= 1.0 - 0.38 * min(orgMicro, 1.0);
   // a structure carrying landmark decals keeps only a faint wash of the selection tint
   diffuseColor.rgb = mix(diffuseColor.rgb, uTint, uTintAmt * (uLmBits != 0 ? 0.3 : 1.0));
   // a working muscle warms up, most where its fibres shorten; one that gives way turns cool where it lengthens
@@ -346,6 +372,16 @@ float org_field(vec3 p, out float micro){
   }`,
     )
     .replace(
+      '#include <opaque_fragment>',
+      `if (uWet > 0.5) {
+    vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
+    float a = clamp(diffuseColor.a + max(shine.r, max(shine.g, shine.b)), 0.001, 1.0);
+    outgoingLight = ((outgoingLight - shine) * diffuseColor.a + shine) / a;
+    diffuseColor.a = a;
+  }
+  #include <opaque_fragment>`,
+    )
+    .replace(
       '#include <dithering_fragment>',
       `#include <dithering_fragment>
 #ifdef OPAQUE
@@ -365,7 +401,7 @@ export function makeGBufferMaterial(rig: RigUniforms): THREE.MeshNormalMaterial 
     Object.assign(shader.uniforms, rig);
     patchRigVertex(shader as unknown as Shader, true);
   };
-  m.customProgramCacheKey = () => 'raga-gbuf-v2';
+  m.customProgramCacheKey = () => 'raga-gbuf-v3';
   return m;
 }
 
@@ -376,6 +412,6 @@ export function makeRigDepthMaterial(rig: RigUniforms): THREE.MeshDepthMaterial 
     Object.assign(shader.uniforms, rig);
     patchRigVertex(shader as unknown as Shader, false);
   };
-  m.customProgramCacheKey = () => 'raga-depth-v2';
+  m.customProgramCacheKey = () => 'raga-depth-v3';
   return m;
 }

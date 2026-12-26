@@ -4,7 +4,7 @@ import { Engine, type Tint } from './engine/Engine';
 import { DB, type SearchItem } from './data/db';
 import { STRINGS, fmt } from './i18n';
 import { Ctx, loadSettings, saveSettings, setNotice, takeNotice, TIER_EFFECTS, type AppCtx, type AtlasState, type Effects, type Selection, type Settings } from './ui/ctx';
-import { LAYERS, REGIONS, layerOf, type LayerId, type RegionId } from './engine/layers';
+import { COMPANION, LAYERS, REGIONS, layerOf, type LayerId, type RegionId } from './engine/layers';
 import type { LandmarkRec, PackId, StructureRec } from './data/types';
 import { JOINT_SITES } from './data/joints';
 import { Header, tierName, type Mode } from './ui/Header';
@@ -43,6 +43,12 @@ const initialAtlas = (): AtlasState => ({
 const PACK_LAYERS: Partial<Record<PackId, LayerId[]>> = {
   skeleton: ['skeleton'], joints: ['joints'], muscles: ['muscles'], vessels: ['arteries', 'veins'], nerves: ['nerves'],
   viscera: ['respiratory', 'organs'], lymphoid: ['lymphoid'], skin: ['skin'],
+};
+
+/** The pack of a structure and that of the layer it is shown with (the eyes come with the organs). */
+const packsOf = (rec: StructureRec): PackId[] => {
+  const own = LAYERS.find((l) => l.id === layerOf(rec))?.pack;
+  return own && own !== rec.pack ? [rec.pack, own] : [rec.pack];
 };
 
 // layout constants shared with styles.css
@@ -217,7 +223,7 @@ export default function App() {
   const ensurePacks = useCallback(
     async (packs: PackId[]) => {
       if (!engine || !db) return;
-      const need = [...new Set(packs)].filter((p) => !engine.isLoaded(p));
+      const need = [...new Set([...packs, ...packs.flatMap((p) => COMPANION[p] ?? [])])].filter((p) => !engine.isLoaded(p));
       await Promise.all(
         need.map((p) =>
           engine
@@ -225,6 +231,9 @@ export default function App() {
             .then(() => {
               setPackProgress((cur) => ({ ...cur, [p]: 1 }));
               if (p === 'attachments') for (const a of db.attachments) if (a.bone) engine.registerAttachmentBone(a.id, a.bone);
+            })
+            .catch((e) => {
+              if (packs.includes(p)) throw e; // the muscles are of use without the eyes
             }),
         ),
       );
@@ -261,7 +270,7 @@ export default function App() {
         const s = h.get('s');
         if (s && db.byId.has(s)) {
           const rec = db.byId.get(s)!;
-          ensurePacks([rec.pack]).then(() => {
+          ensurePacks(packsOf(rec)).then(() => {
             const l = layerOf(rec);
             if (l !== 'attachments') setAtlas((a) => ({ ...a, layers: { ...a.layers, [l]: true } }));
             setSel({ type: 'structure', id: s });
@@ -570,7 +579,7 @@ export default function App() {
   const showLayerFor = async (rec: StructureRec) => {
     const layer = layerOf(rec);
     if (layer === 'attachments') return;
-    await ensurePacks([rec.pack]);
+    await ensurePacks(packsOf(rec));
     setAtlas((a) => (a.layers[layer] ? a : { ...a, layers: { ...a.layers, [layer]: true } }));
   };
 

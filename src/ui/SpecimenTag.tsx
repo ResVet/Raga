@@ -52,7 +52,7 @@ const KIND_NAMES: Record<string, { en: string; id: string }> = {
   cartilage: { en: 'Cartilage', id: 'Kartilago' }, group: { en: 'Group of structures', id: 'Kelompok struktur' },
   skeleton: { en: 'Bone', id: 'Tulang' }, joints: { en: 'Joint structure', id: 'Struktur sendi' }, muscles: { en: 'Muscle', id: 'Otot' },
   vessels: { en: 'Blood vessel', id: 'Pembuluh darah' }, nerves: { en: 'Nerve', id: 'Saraf' }, viscera: { en: 'Organ', id: 'Organ' },
-  lymphoid: { en: 'Lymphoid organ', id: 'Organ limfoid' }, skin: { en: 'Surface region', id: 'Regio permukaan' }, attachments: { en: 'Muscle attachment', id: 'Perlekatan otot' },
+  lymphoid: { en: 'Lymphoid organ', id: 'Organ limfoid' }, skin: { en: 'Surface region', id: 'Regio permukaan' }, attachments: { en: 'Muscle attachment', id: 'Perlekatan otot' }, senses: { en: 'Sense organ', id: 'Organ indra' },
 };
 
 // Display order and label key for each fact field.

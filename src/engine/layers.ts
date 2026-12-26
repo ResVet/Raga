@@ -28,6 +28,12 @@ export const LAYERS: LayerDef[] = [
   { id: 'skin', pack: 'skin', la: 'Regiones corporis', en: 'Skin and regions', idn: 'Kulit dan regio', swatch: '#d6a385' },
 ];
 
+/** The eyes count as organs, but a face without them looks wrong: they are also there with other layers. */
+const ALONG: Partial<Record<LayerId, LayerId[]>> = { organs: ['muscles', 'nerves', 'skin'], skin: ['muscles'] };
+export const alongOf = (s: StructureRec): LayerId[] | undefined => (s.pack === 'senses' ? ALONG[layerOf(s) as LayerId] : undefined);
+/** What is loaded together with a pack. */
+export const COMPANION: Partial<Record<PackId, PackId>> = { muscles: 'senses', nerves: 'senses', skin: 'senses', viscera: 'senses' };
+
 const RESP = /bronch|lung|pleura|trache|laryn|pharyn|nasal|epiglott|soft palate|uvula|nasopharynx|oropharynx|laryngopharynx/i;
 
 export function layerOf(s: StructureRec): LayerId | 'attachments' {
@@ -53,6 +59,9 @@ export function layerOf(s: StructureRec): LayerId | 'attachments' {
       return 'nerves';
     case 'viscera':
       return RESP.test(s.en) || s.path.some((p) => /respiratory|lung|bronch/i.test(p)) ? 'respiratory' : 'organs';
+    case 'senses':
+      // what lies between the lids belongs to the skin, the eyeball to the organs
+      return s.path.includes('Accessory visual structures') ? 'skin' : 'organs';
     case 'lymphoid':
       return 'lymphoid';
     case 'skin':

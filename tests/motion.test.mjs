@@ -106,7 +106,7 @@ for (const g of fol.groups) {
 }
 check(bad.length === 0 && o === fb.byteLength, 'carried structures hold on to existing bones and muscles', bad.slice(0, 5).join(' '));
 const cl = new Set(clusters.flatMap((c) => c.m));
-const loose = catalog.filter((s) => s.pack !== 'attachments' && !skel.boneSeg.has(s.id) && !seen.has(s.id) && !cl.has(s.k)).map((s) => s.id);
+const loose = catalog.filter((s) => s.pack !== 'attachments' && !skel.boneSeg.has(s.id) && !skel.boneSeg.has(s.on) && !seen.has(s.id) && !cl.has(s.k)).map((s) => s.id);
 check(loose.length === 0, 'nothing in the model is left behind by a movement', loose.slice(0, 12).join(' '));
 
 // ------------------------------------------------------------------ table of movements
