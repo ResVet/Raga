@@ -151,7 +151,8 @@ the pack that is loaded together with another one. All three are in `src/engine/
 `src/data/places.ts` has the lists for entries that the model has no shape for.
 
 Skin, hair and nails are drawn 1.6 to 1.9 mm nearer to the camera than they are (`front` in `materials.ts`, `uFront` in the
-shader), so that a muscle or a vessel that lies just under the skin of the source model does not come through.
+shader), so that a muscle or a vessel that lies just under the skin of the source model does not come through. During
+a movement it is up to 16 mm, since the skin goes along with the bones and does not know how far a muscle swells.
 
 ## Tier switch
 

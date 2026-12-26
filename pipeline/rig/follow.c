@@ -83,12 +83,19 @@ static void lying(const float *x, float reach, Mix *m) {
   }
 }
 
-typedef struct { float *x; int *own; int n, cap; float cell; uint64_t *key; size_t mask, used; } Pts;
+// at: the point in each cell. hit: for one structure after the other the points in the cells that it runs through. A
+// small structure that lies on another one, a nail on its finger, may have none but those of the other.
+typedef struct { float *x; int *own; int n, cap; float cell; uint64_t *key; size_t mask, used; int *at, *last, *hit, nh, ch, who; } Pts;
 static void add(const float *p, int tri, void *u) {
   Pts *s = u; (void)tri; int64_t a = (int64_t)floorf(p[0] / s->cell), b = (int64_t)floorf(p[1] / s->cell), c = (int64_t)floorf(p[2] / s->cell);
   uint64_t k = ((uint64_t)(a + 4096) << 40 | (uint64_t)(b + 4096) << 20 | (uint64_t)(c + 4096)) + 1, h = k * 0x9E3779B97F4A7C15ull >> 20;
-  for (;; h++) { h &= s->mask; if (s->key[h] == k) return; if (!s->key[h]) break; }
-  s->key[h] = k; if (s->n == s->cap) { s->cap *= 2; s->x = realloc(s->x, s->cap * 12ull); } memcpy(s->x + s->n * 3, p, 12); s->n++;
+  for (;; h++) { h &= s->mask; if (s->key[h] == k || !s->key[h]) break; }
+  if (!s->key[h]) {
+    s->key[h] = k; s->at[h] = s->n; if (s->n == s->cap) { s->cap *= 2; s->x = realloc(s->x, s->cap * 12ull); s->last = realloc(s->last, s->cap * 4ull); }
+    memcpy(s->x + s->n * 3, p, 12); s->last[s->n++] = -1;
+  }
+  int i = s->at[h]; if (s->last[i] == s->who) return;
+  s->last[i] = s->who; if (s->nh == s->ch) s->hit = realloc(s->hit, (s->ch = s->ch * 2 + 4096) * 4ull); s->hit[s->nh++] = i;
 }
 
 int main(int argc, char **argv) {
@@ -114,13 +121,13 @@ int main(int argc, char **argv) {
   f = fo(argv[1], "rb"); FILE *g = fo(argv[3], "wb"); int ng = rdi(f), skull = rdi(f), jaw = rdi(f); wri(g, ng); long tot = 0;
   for (int q = 0; q < ng; q++) {
     int lig = rdi(f); float hmin = rdf(f), hmax = rdf(f); int nm = rdi(f), even = rdi(f);
-    Pts P = {0}; P.cell = hmin * 0.3f; P.cap = 4096; P.x = malloc(P.cap * 12ull); P.mask = (1u << 22) - 1; P.key = calloc(P.mask + 1, 8); int *from = malloc((nm + 1) * 4); from[0] = 0;
+    Pts P = {0}; P.cell = hmin * 0.3f; P.cap = 4096; P.x = malloc(P.cap * 12ull); P.mask = (1u << 22) - 1; P.key = calloc(P.mask + 1, 8); P.at = malloc((P.mask + 1) * 4); P.last = malloc(P.cap * 4ull); int *from = malloc((nm + 1) * 4); from[0] = 0;
     for (int m = 0; m < nm; m++) {
-      int nv = rdi(f), nt = rdi(f); float *p = rdn(f, nv * 12); uint32_t *t = rdn(f, nt * 12);
+      int nv = rdi(f), nt = rdi(f); float *p = rdn(f, nv * 12); uint32_t *t = rdn(f, nt * 12); P.who = m;
       for (int i = 0; i < nt; i++) sample_tri(p + t[i * 3] * 3, p + t[i * 3 + 1] * 3, p + t[i * 3 + 2] * 3, P.cell, i, add, &P);
-      free(p); free(t); from[m + 1] = P.n;
+      free(p); free(t); from[m + 1] = P.nh;
     }
-    free(P.key); int n = P.n; float *x = P.x; const float st = P.cell * 2.1f;
+    free(P.key); free(P.at); free(P.last); int n = P.n; float *x = P.x; const float st = P.cell * 2.1f;
     Hash h; hbuild(&h, x, 12, n, st);
     // spacing of the nodes: closer beside small bones
     float *sp = malloc(n * 4); for (int i = 0; i < n; i++) sp[i] = hmax;
@@ -155,8 +162,8 @@ int main(int argc, char **argv) {
     wr(g, lk, nl * 8);
     for (int k = 0; k < K; k++) { trim(W + k, KD); int left = 255; uint8_t w[KD] = {0}; uint16_t d[KD] = {0}; for (int i = W[k].n - 1; i >= 0; i--) { d[i] = W[k].d[i]; w[i] = i ? (int)(W[k].w[i] * 255 + 0.5f) : left; left -= w[i]; } wr(g, d, sizeof d); wr(g, w, sizeof w); }
     // nodes of each structure, to know what has to move for it
-    for (int m = 0; m < nm; m++) { uint8_t *u = calloc(K + 1, 1); int c = 0; for (int i = from[m]; i < from[m + 1]; i++) if (!u[own[i]]) { u[own[i]] = 1; c++; } wri(g, c); for (int k = 0; k < K; k++) if (u[k]) wri(g, k); free(u); }
-    tot += K; free(x); free(sp); free(D); free(own); free(nd); free(deg); free(lk); free(seen); free(W); free(V); free(from); free(H.a); hfree(&h);
+    for (int m = 0; m < nm; m++) { uint8_t *u = calloc(K + 1, 1); int c = 0; for (int i = from[m]; i < from[m + 1]; i++) { int o = own[P.hit[i]]; if (!u[o]) { u[o] = 1; c++; } } wri(g, c); for (int k = 0; k < K; k++) if (u[k]) wri(g, k); free(u); }
+    tot += K; free(x); free(sp); free(D); free(own); free(nd); free(deg); free(lk); free(seen); free(W); free(V); free(from); free(P.hit); free(H.a); hfree(&h);
   }
   fclose(f); fclose(g); printf("%d groups, %ld nodes\n", ng, tot);
   return 0;

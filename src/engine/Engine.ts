@@ -695,6 +695,10 @@ export class Engine {
       m.opacity = op;
       m.depthWrite = !transparent || op > 0.7;
       if (ud.kind === 'pupil') m.visible = !clipping; // cut open, the eye shows that the pupil is a hole
+      // the skin only goes along with a movement and does not know how far a muscle swells under it, so it is drawn
+      // further to the front then. Less so on the face, where the skin of the nose would cover the eye before it
+      const front = KINDS[ud.kind].front;
+      if (front) o.rig.uFront.value = front + (this.motionActive ? 0.004 + 0.012 * THREE.MathUtils.clamp((1.52 - o.center.y) / 0.22, 0, 1) : 0);
       o.meshes[i].castShadow = !transparent;
       const side = (clipping && !transparent) || o.rec.open || ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
       if (m.side !== side) {
@@ -757,6 +761,7 @@ export class Engine {
     } else {
       this.setExplode(want);
     }
+    for (const o of this.objects.values()) if (o.layer === 'skin') this.applyLook(o);
   }
 
   private updateExplodeTargets() {
