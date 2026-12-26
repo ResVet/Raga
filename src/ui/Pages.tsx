@@ -40,7 +40,7 @@ export function ProgressPage() {
           </p>
         )}
         <div className="table-wrap">
-          <table>
+          <table className="decks">
             <thead>
               <tr>
                 <th scope="col">{t.practical}</th>
@@ -121,16 +121,17 @@ export function AboutPage() {
         {id ? (
           <>
             <p className="lede">
-              Raga adalah atlas anatomi 3D dan kuis isian singkat yang gratis dan terbuka. Raga dibuat oleh Resvet
-              untuk belajar Blok 4 (tulang, sendi, otot, pembuluh darah, saraf, jantung, dan paru) dan untuk siapa
+              Raga adalah atlas anatomi 3D dan kuis isian singkat yang gratis dan terbuka. Raga dibuat oleh Raffa Gamadan Rifandi
+              (ResVet) untuk belajar Blok 4 (tulang, sendi, otot, pembuluh darah, saraf, jantung, dan paru) dan untuk siapa
               saja yang sedang mempelajari anatomi. Pendidikan semestinya dapat diakses semua orang.
             </p>
             <h2>Cara memakai</h2>
             <p>
               Di Atlas, klik sebuah struktur untuk membaca nama Latin, origo, insersio, aksi, persarafan, dan penanda tulangnya. Geser
-              pengukur kedalaman di kiri untuk mengupas lapisan dari kulit sampai tulang, dan pilih regio pada peta tubuh. Di Gerak, pilih
-              gerakan sendi untuk melihat otot yang berkontraksi. Di Kuis, pilih materi praktikum lalu jawab dengan mengetik nama Latin
-              atau memilih dari pilihan ganda. Soal yang salah akan muncul lagi lebih cepat, simulasi OSPE memberi waktu per stase
+              pengukur kedalaman di kiri untuk mengupas lapisan dari kulit sampai tulang, dan pilih regio pada peta tubuh. Tombol Origo dan
+              insersio memperlihatkan tempat melekat sebuah otot pada tulangnya. Di Gerak, pilih gerakan sendi untuk melihat otot yang
+              berkontraksi. Di Kuis, pilih materi praktikum lalu jawab dengan mengetik nama Latin atau memilih dari pilihan ganda; jawaban
+              yang benar lalu ditunjukkan di model. Soal yang salah akan muncul lagi lebih cepat, simulasi OSPE memberi waktu per stase
               seperti ujian sebenarnya, dan kasus klinis melatih penerapan anatomi pada pasien. Sesi yang terputus dapat dilanjutkan.
             </p>
             <h2>Penting</h2>
@@ -143,16 +144,17 @@ export function AboutPage() {
         ) : (
           <>
             <p className="lede">
-              Raga is a free, open-source 3D anatomy atlas with Latin short-answer quizzes. It was made by Resvet
-              for Blok 4 (bones, joints, muscles, vessels, nerves, heart and lungs) and for anyone else learning
+              Raga is a free, open-source 3D anatomy atlas with Latin short-answer quizzes. It was made by Raffa Gamadan Rifandi
+              (ResVet) for Blok 4 (bones, joints, muscles, vessels, nerves, heart and lungs) and for anyone else learning
               anatomy. Education should be free.
             </p>
             <h2>How to use it</h2>
             <p>
               In the Atlas, click a structure to read its Latin name, origin, insertion, action, innervation and landmarks. Drag the depth
-              gauge on the left to peel the layers from skin to bone, and pick a region on the body map. In Motion, choose a joint movement
-              to see which muscles contract. In the Quiz, pick a practical and answer by typing the Latin name or by multiple choice.
-              Cards you miss come back sooner, the OSPE simulation times each station like the real exam, and the clinical cases
+              gauge on the left to peel the layers from skin to bone, and pick a region on the body map. The button Origin and insertion
+              shows where a muscle is fixed to its bones. In Motion, choose a joint movement to see which muscles contract. In the Quiz,
+              pick a practical and answer by typing the Latin name or by multiple choice; the right answer is then pointed out on the
+              model. Cards you miss come back sooner, the OSPE simulation times each station like the real exam, and the clinical cases
               apply the anatomy to patients. A session you leave halfway can be picked up again.
             </p>
             <h2>Please note</h2>
@@ -169,10 +171,10 @@ export function AboutPage() {
             {id ? 'Model 3D' : '3D models'}: <a href="https://github.com/Z-Anatomy/The-blend">Z-Anatomy</a> {id ? 'oleh' : 'by'} Gauthier Kervyn,
             Marcin Zielinski {id ? 'dan' : 'and'} Lluís Vinent (CC BY-SA 4.0), {id ? 'berdasarkan' : 'based on'}{' '}
             <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html">BodyParts3D</a>, The Database Center for Life Science (CC BY-SA
-            2.1 JP).{' '}
+            2.1 JP), {id ? 'saraf kranialnya sebagian dari' : 'its cranial nerves partly on'} Cranial Nerves and Foramina, University of Dundee, CAHID (CC BY 4.0).{' '}
             {id
-              ? 'Dikonversi, disederhanakan, dan dikompresi untuk web oleh Raga. Struktur yang diambil Z-Anatomy dari sumber nonkomersial (telinga dalam, ginjal) tidak disertakan.'
-              : 'Converted, simplified and compressed for the web by Raga. Structures that Z-Anatomy took from non-commercial sources (inner ear, kidney) are left out.'}
+              ? 'Raga mengonversi, menghaluskan, dan mengompresi model ini untuk web, memperbaiki sebagian nama dan posisi, serta menambahkan origo, insersio, bola mata, dan gerakan. Struktur yang diambil Z-Anatomy dari sumber nonkomersial (telinga dalam, ginjal) tidak disertakan.'
+              : 'Raga converted, smoothed and compressed them for the web, corrected some names and positions, and added origins, insertions, the eyeballs and the movements. Structures that Z-Anatomy took from non-commercial sources (inner ear, kidney) are left out.'}
           </li>
           <li>{id ? 'Nama Latin dan nama dalam berbagai bahasa: tabel Terminologia Anatomica 2 yang disertakan Z-Anatomy.' : 'Latin and multilingual names: the Terminologia Anatomica 2 table shipped with Z-Anatomy.'}</li>
           <li>{id ? 'Teks ensiklopedia: Wikipedia (CC BY-SA), sebagaimana dikemas Z-Anatomy.' : 'Encyclopedia texts: Wikipedia (CC BY-SA), as packaged by Z-Anatomy.'}</li>

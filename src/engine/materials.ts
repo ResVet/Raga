@@ -7,11 +7,12 @@ export type TissueKind =
   | 'artery' | 'vein' | 'pulmonary_artery' | 'pulmonary_vein' | 'myocardium'
   | 'nerve' | 'lymph' | 'gland' | 'mucosa' | 'bronchus' | 'lung' | 'duct' | 'intestine'
   | 'peritoneum' | 'gallbladder' | 'organ' | 'skin' | 'hair' | 'nail'
+  | 'sclera' | 'cornea' | 'iris' | 'pupil' | 'uvea' | 'retina' | 'lens' | 'vitreous' | 'conjunctiva'
   | 'origin' | 'insertion';
 
-/** micro: 0 none, 1 bone porosity, 2 muscle fibre striation, 3 tendon/ligament fibres */
+/** micro: 0 none, 1 bone porosity, 2 muscle fibre striation, 3 tendon/ligament fibres, 4 iris, 5 vessels of the sclera */
 interface Micro {
-  type: 0 | 1 | 2 | 3;
+  type: 0 | 1 | 2 | 3 | 4 | 5;
   amt: number; // albedo modulation
   bump: number; // height in metres
 }
@@ -30,6 +31,8 @@ interface KindDef {
   sss?: [string, number, number]; // scatter colour, strength, wrap
   ao?: [number, number]; // baked AO strength on ambient and on direct diffuse
   specular?: number;
+  front?: number; // drawn this much nearer to the camera (m), so that nothing just below it comes through
+  wet?: boolean; // clear tissue whose highlights stay bright however thin it is drawn
   emissive?: number; // self-illumination in the base colour (origin/insertion patches)
   rimBase?: number; // permanent rim outline in the base colour
 }
@@ -66,9 +69,18 @@ export const KINDS: Record<TissueKind, KindDef> = {
   peritoneum: { color: '#ecdccc', roughness: 0.36, clearcoat: 0.5, opacity: 0.5, organic: ISO(200, 0.05, 0.00001), ao: [0.5, 0.2] },
   gallbladder: { color: '#5f8d4e', roughness: 0.32, clearcoat: 0.6, organic: ISO(200, 0.08, 0.00002), sss: ['#9aff70', 0.3, 0.4], ao: [1, 0.5] },
   organ: { color: '#b9715f', roughness: 0.44, clearcoat: 0.35, organic: ISO(260, 0.1, 0.00003), sss: ['#ff7a5a', 0.45, 0.45], ao: [1, 0.55] },
-  skin: { color: '#d6a385', roughness: 0.5, clearcoat: 0.12, sheen: 0.3, sheenColor: '#ffd9c7', opacity: 0.38, organic: ISO(400, 0.06, 0.00001), sss: ['#ff7a5a', 0.5, 0.5], ao: [0.6, 0.3] },
-  hair: { color: '#2b211b', roughness: 0.7, organic: ISO(900, 0.1, 0.00001), ao: [0.6, 0.3] },
-  nail: { color: '#efd6cc', roughness: 0.28, clearcoat: 0.6, organic: ISO(200, 0.04, 0.00001), ao: [0.8, 0.4] },
+  skin: { color: '#d6a385', roughness: 0.5, clearcoat: 0.12, sheen: 0.3, sheenColor: '#ffd9c7', front: 0.0016, organic: ISO(400, 0.06, 0.00001), sss: ['#ff7a5a', 0.5, 0.5], ao: [0.6, 0.3] },
+  hair: { color: '#2b211b', roughness: 0.7, front: 0.0019, organic: ISO(900, 0.1, 0.00001), ao: [0.6, 0.3] },
+  sclera: { color: '#ebe4da', roughness: 0.24, clearcoat: 0.8, clearcoatRoughness: 0.1, organic: ISO(140, 0.03, 0.00001), micro: { type: 5, amt: 0, bump: 0 }, sss: ['#ffb39a', 0.25, 0.4], ao: [1, 0.85] },
+  cornea: { color: '#dfe8ee', roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, opacity: 0.035, wet: true, organic: ISO(100, 0, 0), ao: [1, 0.6] },
+  iris: { color: '#653a1b', roughness: 0.42, organic: ISO(900, 0.08, 0), micro: { type: 4, amt: 0.62, bump: 0.00005 }, ao: [1, 0.7] },
+  pupil: { color: '#060505', roughness: 0.5, specular: 0.2, organic: ISO(100, 0, 0) },
+  uvea: { color: '#5a2a1c', roughness: 0.42, clearcoat: 0.4, organic: ISO(700, 0.16, 0.00002), sss: ['#ff5a3a', 0.25, 0.3], ao: [1, 0.55] },
+  retina: { color: '#d98d68', roughness: 0.34, clearcoat: 0.5, organic: ISO(420, 0.08, 0.00001), micro: { type: 5, amt: 0, bump: 0 }, sss: ['#ff8a5a', 0.4, 0.4], ao: [1, 0.55] },
+  lens: { color: '#f1e7c9', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05, opacity: 0.4, wet: true, organic: ISO(100, 0, 0), ao: [0.6, 0.3] },
+  vitreous: { color: '#d9e6ea', roughness: 0.1, clearcoat: 0.8, clearcoatRoughness: 0.08, opacity: 0.16, wet: true, organic: ISO(100, 0, 0), ao: [0.4, 0.2] },
+  conjunctiva: { color: '#dca193', roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.2, organic: ISO(420, 0.1, 0.00002), sss: ['#ff6a5a', 0.4, 0.45], ao: [1, 0.7] },
+  nail: { color: '#efd6cc', roughness: 0.28, clearcoat: 0.6, front: 0.0019, organic: ISO(200, 0.04, 0.00001), ao: [0.8, 0.4] },
   origin: { color: '#e5484d', roughness: 0.42, clearcoat: 0.4, organic: ISO(200, 0.05, 0), emissive: 0.45, rimBase: 0.9 },
   insertion: { color: '#3b82f6', roughness: 0.42, clearcoat: 0.4, organic: ISO(200, 0.05, 0), emissive: 0.45, rimBase: 0.9 },
 };
@@ -99,10 +111,11 @@ export interface TissueMaterial extends THREE.MeshPhysicalMaterial {
   };
 }
 
-/** Accent colours shared by every tissue material (linear, set from sRGB hex). */
+/** Colours of working and lengthening muscle, shared by every tissue material (linear, set from sRGB hex). */
 export const ACCENT = {
-  eosin: { value: new THREE.Color('#ff5d8f') },
-  violet: { value: new THREE.Color('#7b6cff') },
+  eosin: { value: new THREE.Color('#e2401f') },
+  violet: { value: new THREE.Color('#6d6fc4') },
+  fire: { value: 0 },
 };
 
 /** Landmark decal slots shared by every tissue material; each structure owns some via uLmBits. */
@@ -115,13 +128,15 @@ export const LM = {
   time: { value: 0 },
 };
 
-const ORGANIC_KEY = 'raga-organic-v2';
+const ORGANIC_KEY = 'raga-organic-v4';
+/** colour of a cut surface */
+const CUT: Partial<Record<TissueKind, string>> = { bone: '#b8956a', muscle: '#5a1512', sclera: '#cfc6b8', uvea: '#3a1a11', iris: '#4a2c16', retina: '#b06a49' };
 
 /**
  * Tissue material. `rig` uniforms may be shared by all meshes of one structure (they bend together);
  * pass none to get a private set.
  */
-export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?: boolean; rig?: RigUniforms } = {}): TissueMaterial {
+export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?: boolean; rig?: RigUniforms; open?: boolean } = {}): TissueMaterial {
   const def = KINDS[kind];
   const lite = !!opts.lite;
   const translucent = (def.opacity ?? 1) < 1;
@@ -146,7 +161,12 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     m.polygonOffsetUnits = -6;
     m.side = THREE.DoubleSide;
   }
+  if (opts.open) {
+    m.side = THREE.DoubleSide;
+    m.shadowSide = THREE.BackSide;
+  }
   const rig = opts.rig ?? makeRigUniforms();
+  if (def.front) rig.uFront.value = def.front;
   const sss = def.sss;
   const micro = def.micro;
   const org: OrganicUniforms = {
@@ -160,11 +180,14 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     uMicro: { value: lite || !micro ? 0 : micro.type },
     uMicroAmt: { value: micro?.amt ?? 0 },
     uMicroBump: { value: lite || !micro ? 0 : micro.bump },
-    uCutColor: { value: new THREE.Color(kind === 'bone' ? '#b8956a' : kind === 'muscle' ? '#5a1512' : '#7a6f62') },
+    uOpen: { value: opts.open ? 1 : 0 },
+    uCutColor: { value: new THREE.Color(CUT[kind] ?? '#7a6f62') },
     uTint: { value: new THREE.Color('#000000') },
     uTintAmt: { value: 0 },
     uRim: { value: new THREE.Vector4(0, 0, 0, 0) },
     uGlow: { value: 0 },
+    uGlass: { value: 0 },
+    uWet: { value: def.wet ? 1 : 0 },
     uAOOn: { value: opts.ao ? 1 : 0 },
     uAOStr: { value: def.ao?.[0] ?? 0.8 },
     uAODir: { value: def.ao?.[1] ?? 0.4 },
@@ -174,6 +197,7 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     uStretch: { value: 0 },
     uEosin: ACCENT.eosin,
     uViolet: ACCENT.violet,
+    uFire: ACCENT.fire,
     uRestModel: { value: new THREE.Matrix4() },
     uRestNormal: { value: new THREE.Matrix3() },
     uLmBits: { value: 0 },
@@ -198,6 +222,7 @@ export function gbufferFor(m: TissueMaterial): THREE.MeshNormalMaterial {
     m.userData.gbuf = g;
   }
   m.userData.gbuf.side = m.side;
+  m.userData.gbuf.visible = m.visible;
   return m.userData.gbuf;
 }
 

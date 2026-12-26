@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { useApp, type Selection } from './ctx';
 import type { Bi, Definition, LandmarkRec } from '../data/types';
 import { slug } from '../data/text';
 import { cleanLatin } from '../data/db';
 import { Sheet, type SheetH } from './Sheet';
-import type { MotionClip } from './engineExtras';
-import { IconAttach, IconClose, IconEyeOff, IconFocus, IconIsolate, IconPin, IconPlay } from './icons';
+import type { Hold, MotionClip } from '../engine/motion';
+import { IconAttach, IconBack, IconClose, IconEyeOff, IconFocus, IconIsolate, IconPin, IconPlay } from './icons';
 import { prefersReducedMotion } from './hooks';
 import { LandmarkGroups } from './Landmarks';
 
@@ -16,6 +16,8 @@ export interface Anchor {
   local: THREE.Vector3;
   /** true for a picked surface point (worth an occlusion test), false for an object centre */
   surface: boolean;
+  /** the same point tied to the surface, for structures that bend */
+  hold: Hold | null;
 }
 
 interface Props {
@@ -30,6 +32,9 @@ interface Props {
   onKey: (key: string) => void;
   onLandmark: (key: string, onBone: string) => void;
   onLandmarkHover: (lm: LandmarkRec | null, fly: boolean) => void;
+  /** The entry a link in this tag was followed from, and the way back to it. */
+  from: string | null;
+  onBack: () => void;
   attachOn: boolean;
   onToggleAttach: () => void;
   onQuiz: (key: string) => void;
@@ -47,25 +52,71 @@ const KIND_NAMES: Record<string, { en: string; id: string }> = {
   cartilage: { en: 'Cartilage', id: 'Kartilago' }, group: { en: 'Group of structures', id: 'Kelompok struktur' },
   skeleton: { en: 'Bone', id: 'Tulang' }, joints: { en: 'Joint structure', id: 'Struktur sendi' }, muscles: { en: 'Muscle', id: 'Otot' },
   vessels: { en: 'Blood vessel', id: 'Pembuluh darah' }, nerves: { en: 'Nerve', id: 'Saraf' }, viscera: { en: 'Organ', id: 'Organ' },
-  lymphoid: { en: 'Lymphoid organ', id: 'Organ limfoid' }, skin: { en: 'Surface region', id: 'Regio permukaan' }, attachments: { en: 'Muscle attachment', id: 'Perlekatan otot' },
+  lymphoid: { en: 'Lymphoid organ', id: 'Organ limfoid' }, skin: { en: 'Surface region', id: 'Regio permukaan' }, attachments: { en: 'Muscle attachment', id: 'Perlekatan otot' }, senses: { en: 'Sense organ', id: 'Organ indra' },
 };
 
 // Display order and label key for each fact field.
 const FACT_ORDER: [string, string][] = [
-  ['group', 'group'], ['type', 'type'], ['skeleton', 'skeleton'], ['class', 'class'], ['subtype', 'subtype'], ['complexity', 'class'],
-  ['axes', 'axes'], ['bone', 'onBone'], ['joint', 'joint'], ['muscle', 'partOf'], ['surfaces', 'surfaces'], ['origin', 'origin'],
-  ['insertion', 'insertion'], ['action', 'action'], ['movements', 'movements'], ['nerve', 'nerve'], ['roots', 'roots'], ['from', 'from'],
-  ['course', 'course'], ['continues', 'course'], ['branches', 'branches'], ['motor', 'motor'], ['sensory', 'sensory'], ['supplies', 'supplies'],
-  ['drains', 'drains'], ['blood', 'blood'], ['articulates', 'articulates'], ['ligaments', 'ligaments'], ['discs', 'surfaces'], ['attach', 'attach'],
-  ['function', 'function'], ['location', 'location'], ['features', 'features'], ['relations', 'relations'], ['stability', 'note'],
+  ['group', 'group'], ['type', 'type'], ['skeleton', 'skeleton'], ['count', 'count'], ['fdi', 'fdi'], ['class', 'class'], ['subtype', 'subtype'],
+  ['complexity', 'complexity'], ['axes', 'axes'], ['subtypes', 'subtypes'], ['shapes', 'shapes'], ['bone', 'onBone'], ['joint', 'joint'],
+  ['part_of', 'partOf'], ['muscle', 'partOf'], ['parts', 'pieces'], ['groups', 'groups'], ['surfaces', 'surfaces'], ['origin', 'origin'],
+  ['insertion', 'insertion'], ['action', 'action'], ['movements', 'movements'], ['nerve', 'nerve'], ['innervation', 'nerve'], ['roots', 'roots'],
+  ['from', 'from'], ['course', 'course'], ['continues', 'continues'], ['branches', 'branches'], ['motor', 'motor'], ['sensory', 'sensory'],
+  ['supplies', 'supplies'], ['drains', 'drains'], ['blood', 'blood'], ['vessels', 'blood'], ['lymph', 'lymph'], ['articulates', 'articulates'],
+  ['joins', 'joins'], ['ligaments', 'ligaments'], ['discs', 'discs'], ['labrum', 'discs'], ['stability', 'stability'], ['attach', 'attach'],
+  ['contents', 'contents'], ['tendons', 'contents'], ['compartments', 'compartments'], ['openings', 'openings'], ['function', 'function'],
+  ['location', 'location'], ['projection', 'projection'], ['features', 'features'], ['relations', 'relations'], ['examples', 'examples'],
   ['region', 'location'], ['lesion', 'lesion'], ['clinical', 'clinical'], ['note', 'note'],
 ];
-const LATIN_VALUES = ['type', 'skeleton', 'class', 'subtype', 'complexity', 'blood', 'from', 'continues', 'surfaces', 'discs'];
+const LATIN_VALUES = ['type', 'skeleton', 'class', 'subtype', 'complexity', 'surfaces', 'discs', 'labrum'];
+/** Facts made of Latin names, each of which can lead to an entry of its own. */
+const NAMES = ['blood', 'branches', 'motor', 'articulates', 'ligaments', 'examples', 'contents', 'tendons', 'subtypes', 'from', 'continues', 'joins', 'nerve'];
+/** Facts that hold the keys of other entries. */
+const KEYS = ['parts', 'shapes', 'joint', 'muscle', 'bone', 'part_of'];
+/** Lists whose items are sentences of their own. */
+const LINES = ['groups', 'compartments', 'openings'];
+
+/** A link to another entry. It has an address of its own, so it can be opened in a new tab as well. */
+function Entry({ to, onKey, children }: { to: string; onKey: (key: string) => void; children: ReactNode }) {
+  return (
+    <a
+      className="link"
+      href={`#k=${to}`}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        onKey(to);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** A Latin name as a link to its entry; a note in brackets stays plain. "Arteria a et arteria b" is tried in parts. */
+function Name({ text, own, onKey }: { text: string; own: string; onKey: (key: string) => void }) {
+  const { db } = useApp();
+  const one = (name: string, i = 0) => {
+    const m = /^(.*?)(\s*\(.*\))?$/.exec(name)!;
+    const k = db.keyOf(m[1]);
+    if (!k || k === own) return <Fragment key={i}>{name}</Fragment>;
+    return (
+      <Fragment key={i}>
+        <Entry to={k} onKey={onKey}>
+          {m[1]}
+        </Entry>
+        {m[2]}
+      </Fragment>
+    );
+  };
+  if (db.keyOf(text.replace(/\s*\(.*\)$/, ''))) return one(text);
+  return <>{text.split(/(\s(?:et|vel)\s)/).map((x, i) => (i % 2 ? x : one(x, i)))}</>;
+}
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export function SpecimenTag(p: Props) {
-  const { db, t, settings, engine, compact } = useApp();
+  const { db, t, settings, engine, compact, low } = useApp();
   const lang = settings.lang;
   const [defs, setDefs] = useState<Record<string, Definition> | null>(null);
   const [i18n, setI18n] = useState<Record<string, Record<string, string>> | null>(null);
@@ -101,7 +152,7 @@ export function SpecimenTag(p: Props) {
       if (anchor) {
         const o = engine.objects.get(anchor.id);
         if (o && o.root.visible) {
-          const wp = o.root.localToWorld(anchor.local.clone());
+          const wp = anchor.hold && engine.motion.isSoft(o) ? engine.motion.held(anchor.hold) : o.root.localToWorld(anchor.local.clone());
           const now = performance.now();
           const test = anchor.surface && now - lastOcc > 140;
           const pr = engine.project(wp, test);
@@ -130,6 +181,19 @@ export function SpecimenTag(p: Props) {
           const ey = clamp(pt.y, top + 30, top + h - 30);
           const kx = left - 30;
           const d = `M${pt.x.toFixed(1)} ${pt.y.toFixed(1)}L${kx.toFixed(1)} ${ey.toFixed(1)}L${left.toFixed(1)} ${ey.toFixed(1)}`;
+          line.setAttribute('d', d);
+          halo.setAttribute('d', d);
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          svg.classList.remove('off');
+          svg.classList.toggle('occluded', occluded);
+        } else hideLine();
+      } else if (low) {
+        // the panel stands beside the model and stays put: only the line moves
+        const left = r.left - stage.left;
+        if (pt && pt.x < left - 26) {
+          const ey = clamp(pt.y, r.top - stage.top + 28, r.bottom - stage.top - 28);
+          const d = `M${pt.x.toFixed(1)} ${pt.y.toFixed(1)}L${(left - 20).toFixed(1)} ${ey.toFixed(1)}L${left.toFixed(1)} ${ey.toFixed(1)}`;
           line.setAttribute('d', d);
           halo.setAttribute('d', d);
           dot.setAttribute('cx', pt.x.toFixed(1));
@@ -166,7 +230,7 @@ export function SpecimenTag(p: Props) {
       off();
       ro.disconnect();
     };
-  }, [p.anchor, compact, engine, sel]);
+  }, [p.anchor, compact, low, engine, sel]);
 
   if (!sel) return null;
 
@@ -218,10 +282,11 @@ export function SpecimenTag(p: Props) {
   const boneId = sel.type === 'structure' && isBone ? sel.id : sel.type === 'landmark' ? sel.lm.on : null;
   const boneKey = boneId ? db.byId.get(boneId)?.k : undefined;
   const lmList = boneId ? dedupe((db.lmByBone.get(boneId) ?? []).filter((l) => !l.variant && l.k !== boneKey)) : [];
+  const shown = sel.type === 'concept' ? db.showing(key).as : 'self';
   const kindLine = [lang === 'id' ? kindName.id : kindName.en, sideTxt].filter(Boolean).join(', ');
 
   const renderVal = (k: string, v: unknown): ReactNode => {
-    if (v === null || v === undefined || v === '') return null;
+    if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return null;
     if (k === 'origin' || k === 'insertion') {
       const o = v as { la?: string; en?: string };
       return (
@@ -235,7 +300,7 @@ export function SpecimenTag(p: Props) {
       const nv = v as { la?: string; roots?: string };
       return (
         <span>
-          <span className="latin">{nv.la}</span>
+          <span className="latin">{nv.la && <Name text={nv.la} own={key} onKey={p.onKey} />}</span>
           {nv.roots ? <span className="num"> ({nv.roots})</span> : ''}
         </span>
       );
@@ -251,14 +316,33 @@ export function SpecimenTag(p: Props) {
         </span>
       );
     }
-    if ((k === 'parts' || k === 'joint' || k === 'muscle' || k === 'bone') && typeof v === 'string') {
+    const list = (Array.isArray(v) ? v : [v]) as string[];
+    if (KEYS.includes(k) && typeof list[0] === 'string')
       return (
-        <button className="link latin" onClick={() => p.onKey(v)}>
-          {db.latin(v)}
-        </button>
+        <span className="latin">
+          {list.map((x, i) => (
+            <Fragment key={x}>
+              {i > 0 && ', '}
+              <Entry to={x} onKey={p.onKey}>
+                {db.latin(x)}
+              </Entry>
+            </Fragment>
+          ))}
+        </span>
       );
-    }
-    if (Array.isArray(v)) return <span className={['motor', 'branches', 'ligaments', 'articulates'].includes(k) ? 'latin' : ''}>{(v as string[]).join(', ')}</span>;
+    if (NAMES.includes(k) && typeof list[0] === 'string')
+      return (
+        <span className="latin">
+          {list.map((x, i) => (
+            <Fragment key={x + i}>
+              {i > 0 && ', '}
+              <Name text={x} own={key} onKey={p.onKey} />
+            </Fragment>
+          ))}
+        </span>
+      );
+    if (LINES.includes(k)) return <span className="latin lines">{list.map((x) => <span key={x}>{x}</span>)}</span>;
+    if (Array.isArray(v)) return <span>{list.join(', ')}</span>;
     if (typeof v === 'object') return bi(v as Bi) || null;
     return <span className={LATIN_VALUES.includes(k) ? 'latin' : ''}>{String(v)}</span>;
   };
@@ -295,6 +379,13 @@ export function SpecimenTag(p: Props) {
 
   const head = (
     <header className="tag-head">
+      {p.from && (
+        <button type="button" className="tag-back" onClick={p.onBack}>
+          <IconBack />
+          <span className="sr-only">{t.backTo} </span>
+          <span className="latin">{p.from}</span>
+        </button>
+      )}
       <h2 className="tag-title latin">{latin}</h2>
       {english && english !== latin && <p className="tag-en">{english}</p>}
       {kindLine && <p className="tag-kind">{kindLine}</p>}
@@ -342,20 +433,24 @@ export function SpecimenTag(p: Props) {
         </p>
       )}
       {p.clips.length > 0 && (
-        <div className="tag-motion">
+        <ul className="clip-list" aria-label={t.movements}>
           {p.clips.map((clip) => (
-            <div className="clip-row" key={clip.id}>
-              <button className="btn primary" aria-pressed={p.playingId === clip.id} onClick={() => p.onPlayClip(clip)}>
-                <IconPlay /> {t.playAction}
+            <li key={clip.id}>
+              <button className="clip-row" aria-pressed={p.playingId === clip.id} title={t.playAction} onClick={() => p.onPlayClip(clip)}>
+                <span className="clip-disc" aria-hidden="true">
+                  <IconPlay />
+                </span>
+                <span className="latin clip-name">{clip.label.la}</span>
+                <span className="clip-sub">{lang === 'id' ? clip.label.id : clip.label.en}</span>
               </button>
-              <span className="latin clip-name">{clip.label.la}</span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       {c?.desc && <p className="desc">{bi(c.desc)}</p>}
       {part?.desc && <p className="desc sub">{bi(part.desc)}</p>}
       {!c && english !== latin && <p className="desc sub">{english}</p>}
+      {(shown === 'place' || shown === 'examples') && <p className="shown-note">{shown === 'place' ? t.shownPlace : t.shownExamples}</p>}
       {lmList.length > 0 && (
         <LandmarkGroups items={lmList} activeKey={sel.type === 'landmark' ? sel.lm.k : null} onHover={p.onLandmarkHover} onPick={(lm) => p.onLandmark(lm.k, lm.on)} />
       )}

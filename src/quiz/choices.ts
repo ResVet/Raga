@@ -99,14 +99,18 @@ export function choicesFor(q: Question, pool: Question[], seed: string, o: Choic
   }
   const want = (o.count ?? 4) - 1;
   const right = q.oneOf?.length ? q.oneOf[Math.floor(rand() * q.oneOf.length)] : q.display;
-  const taken = new Set<string>([norm(right), ...(o.exclude ?? []).map(norm)]);
+  const taken = new Set<string>([norm(right), ...(o.exclude ?? []).map(norm), ...(q.avoid ?? []).map(norm)]);
   const rightWords = words(right);
   const rightMoves = q.type === 'action' ? moves([q.answers.join(' '), o.context ?? ''].join(' ')) : null;
   const cands: { text: string; near: boolean; r: number }[] = [];
+  const known = new Map<string, { near: boolean }>();
   for (const other of pool) {
     if (other.type !== q.type || other.key === q.key) continue;
     for (const text of other.oneOf ?? [other.display]) {
-      const n = norm(text);
+      const n = norm(text), near = !!q.group && other.group === q.group;
+      // the same name can come from several questions; one from the group of this question counts
+      const had = known.get(n);
+      if (had && near) had.near = true;
       if (!n || taken.has(n)) continue;
       taken.add(n);
       const r = rand();
@@ -116,7 +120,9 @@ export function choicesFor(q: Question, pool: Question[], seed: string, o: Choic
         const m = moves(text);
         if (m.size && [...m].every((x) => rightMoves.has(x))) continue;
       }
-      cands.push({ text, near: !!q.group && other.group === q.group, r });
+      const c = { text, near, r };
+      known.set(n, c);
+      cands.push(c);
     }
   }
   if (cands.length < 2) return null;

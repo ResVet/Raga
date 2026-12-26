@@ -6,9 +6,11 @@ import { grade, type Verdict } from '../quiz/grader';
 import { getCard } from '../quiz/srs';
 import type { Bi } from '../data/types';
 import { fmt } from '../i18n';
-import { IconCheck, IconCross } from './icons';
+import { IconCheck, IconCross, IconPlay } from './icons';
 import { promptFor, showsName } from './quizText';
-import { clearMarks, revealAnswer, stageQuestion } from './quizStage';
+import { answerOnModel } from '../quiz/onModel';
+import { clearMarks, revealAnswer, showOnModel, stageMovement, stageQuestion } from './quizStage';
+import { MOVEMENTS } from '../engine/motionTable';
 
 export interface Answer {
   q: Question;
@@ -68,14 +70,17 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
   const inputRef = useRef<HTMLInputElement>(null);
   const tagRef = useRef<HTMLDivElement>(null);
   const pinLine = useRef<SVGSVGElement>(null);
-  // the height the placard and the bottom panel take, kept for placing the pin chip between them
-  const band = useRef({ top: 0, bottom: 0 });
+  // the room the panels take, kept for placing the pin chip in what is left
+  const band = useRef({ top: 0, bottom: 0, right: 0 });
   const answered = useRef(false);
   const shownAt = useRef(0);
   const advance = useRef<number | null>(null);
   const done = verdict !== null;
   const ready = load === 'ready';
   const isCase = q.type === 'case';
+  // in practice the answer is shown on the model as well, not only written down
+  const shown = useMemo(() => (exam ? null : answerOnModel(db, q)), [db, q, exam]);
+  const [clipAt, setClipAt] = useState(0);
 
   const choices = useMemo(() => {
     if (!choice && !isCase) return null;
@@ -93,16 +98,16 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     let gone = false;
     clearMarks(engine);
     setLoad('loading');
-    ensurePacks(q.packs).then(
-      () => {
+    ensurePacks(q.packs)
+      .then(async () => {
         if (gone) return;
         stageQuestion(engine, q);
-        setLoad('ready');
-      },
-      () => {
+        if (q.clip) await stageMovement(engine, db, q, () => !gone);
+        if (!gone) setLoad('ready');
+      })
+      .catch(() => {
         if (!gone) setLoad('failed');
-      },
-    );
+      });
     return () => {
       gone = true;
     };
@@ -114,20 +119,28 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     () => () => {
       if (advance.current !== null) window.clearTimeout(advance.current);
       engine.setPin(null);
+      engine.motion.stop(true);
     },
     [engine],
   );
 
-  // keep the model clear of the placard above and the answer panel below
+  // keep the model clear of the placard and the answer panel: above and below it, or beside it on a wide screen
   const measure = useCallback(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
     const w = wrap.getBoundingClientRect();
-    const top = placardRef.current ? Math.max(0, Math.round(placardRef.current.getBoundingClientRect().bottom - w.top + 8)) : 0;
-    let bottom = bottomRef.current ? Math.max(0, Math.round(w.bottom - bottomRef.current.getBoundingClientRect().top + 8)) : 0;
-    bottom = Math.max(0, Math.min(bottom, w.height - 140 - top));
-    band.current = { top, bottom };
-    engine.setInsets(0, 0, bottom, top);
+    const card = placardRef.current?.getBoundingClientRect();
+    if (card && getComputedStyle(wrap).display === 'grid') {
+      const top = Math.max(0, Math.round(card.top - w.top)), right = Math.max(0, Math.round(w.right - card.left + 8));
+      band.current = { top, bottom: 0, right };
+      engine.setInsets(0, right, 0, top);
+      return;
+    }
+    const top = card ? Math.max(0, Math.round(card.bottom - w.top + 8)) : 0;
+    const bottom = bottomRef.current ? Math.max(0, Math.round(w.bottom - bottomRef.current.getBoundingClientRect().top + 8)) : 0;
+    band.current = { top, bottom, right: 0 };
+    // the model needs some height, even if it then reaches under a panel
+    engine.setInsets(0, 0, Math.max(0, Math.min(bottom, w.height - 140 - top)), top);
   }, [engine]);
 
   useLayoutEffect(() => {
@@ -211,7 +224,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
         y = Math.max(lo, Math.min(hi, y));
         x = pr.x + (dx < 0 ? -1 : 1) * Math.max(Math.abs(dx) * reach, Math.sqrt(Math.max(0, reach * reach - (y - pr.y) ** 2)));
       }
-      x = Math.max(36, Math.min(box.width - 36, x));
+      x = Math.max(36, Math.min(box.width - band.current.right - 36, x));
       el.style.display = 'grid';
       svg.style.visibility = 'visible';
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
@@ -308,13 +321,27 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exam, done, ready]);
 
+  // what the answer needs is fetched while the student thinks
+  useEffect(() => {
+    if (ready && shown) ensurePacks(shown.packs).catch(() => {});
+  }, [ready, shown, ensurePacks]);
+
   // once the answer is in (practice only), show it on the model, after making room for the taller feedback panel
   useEffect(() => {
     if (!verdict || exam) return;
     measure();
-    revealAnswer(engine, q, verdict.ok, picked);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    revealAnswer(engine, db, q, verdict.ok, picked);
   }, [verdict]);
+  useEffect(() => {
+    if (!verdict || !shown) return;
+    let gone = false;
+    ensurePacks(shown.packs)
+      .then(() => (gone ? undefined : showOnModel(engine, db, q, shown, shown.clips[clipAt] ?? null, () => !gone)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [verdict, shown, clipAt]);
 
   // ---------------------------------------------------------------- what to show
   const c = db.content.get(q.key);
@@ -438,50 +465,68 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
   else
     bottom = (
       <section className="feedback glass" data-v={state} role="status" ref={setBottom}>
-        <p className="verdict">
-          {state === 'wrong' ? <IconCross /> : <IconCheck />}
-          {override
-            ? t.correct
-            : verdict.ok
-              ? verdict.typo
-                ? t.almost
-                : t.correct
-              : q.type === 'find' && picked
-                ? `${t.wrong}. ${t.findWrong}: ${given}`
-                : t.wrong}
-        </p>
-        <p className="fb-answer">
-          <small>{q.oneOf && q.oneOf.length > 1 ? t.anyOf : t.answerWas}</small>
-          <span className={isCase ? 'plain' : q.oneOf && q.oneOf.length > 2 ? 'latin list' : 'latin'}>{answerText}</span>
-        </p>
-        {q.type !== 'find' && given && (!choices || !verdict.ok) && (
-          <p className="fb-you">
-            <small>{choices ? t.youChose : t.youWrote}</small>
-            <span className={isCase ? 'plain' : 'latin'}>{given}</span>
+        <div className="fb-body">
+          <p className="verdict">
+            {state === 'wrong' ? <IconCross /> : <IconCheck />}
+            {override
+              ? t.correct
+              : verdict.ok
+                ? verdict.typo
+                  ? t.almost
+                  : t.correct
+                : q.type === 'find' && picked
+                  ? `${t.wrong}. ${t.findWrong}: ${given}`
+                  : t.wrong}
           </p>
-        )}
-        {factTypes.includes(q.type) && (
-          <dl className="facts">
-            {q.type === 'origin' && f.origin ? <Fact label={t.origin} v={(f.origin as { la?: string }).la} /> : null}
-            {q.type === 'insertion' && f.insertion ? <Fact label={t.insertion} v={(f.insertion as { la?: string }).la} /> : null}
-            {q.type === 'nerve' && f.nerve ? (
-              <Fact label={t.nerve} v={`${(f.nerve as { la?: string }).la ?? ''} ${(f.nerve as { roots?: string }).roots ? '(' + (f.nerve as { roots?: string }).roots + ')' : ''}`} />
-            ) : null}
-            {q.type === 'action' && f.action ? <Fact label={t.action} v={(f.action as Bi)[lang] ?? (f.action as Bi).en} plain /> : null}
-            {q.type === 'joint' ? <Fact label={t.joint} v={[f.class, f.subtype, f.axes].filter(Boolean).join(', ')} /> : null}
-          </dl>
-        )}
-        {isCase && q.case && (
-          <p className="desc">
-            <b>{t.explanation}.</b> {q.case.explain[lang] ?? q.case.explain.en}
+          <p className="fb-answer">
+            <small>{q.oneOf && q.oneOf.length > 1 ? t.anyOf : t.answerWas}</small>
+            <span className={isCase ? 'plain' : q.oneOf && q.oneOf.length > 2 ? 'latin list' : 'latin'}>{answerText}</span>
           </p>
-        )}
-        {!isCase && !factTypes.includes(q.type) && c?.desc && <p className="desc">{c.desc[lang] ?? c.desc.en}</p>}
-        {note && (note[lang] ?? note.en) && (
-          <p className="desc note">
-            <b>{f.clinical ? t.clinical : t.lesion}.</b> {note[lang] ?? note.en}
-          </p>
-        )}
+          {q.type !== 'find' && given && (!choices || !verdict.ok) && (
+            <p className="fb-you">
+              <small>{choices ? t.youChose : t.youWrote}</small>
+              <span className={isCase ? 'plain' : 'latin'}>{given}</span>
+            </p>
+          )}
+          {shown && !shown.clips.length && (
+            <p className="fb-shown">
+              <i className={q.type === 'origin' ? 'dot o' : q.type === 'insertion' ? 'dot i' : 'dot a'} aria-hidden="true" />
+              {q.type === 'origin' ? t.shownOrigin : q.type === 'insertion' ? t.shownInsertion : t.shownAnswer}
+            </p>
+          )}
+          {shown && shown.clips.length > 0 && (
+            <div className="chips fb-clips" role="group" aria-label={t.motionTitle}>
+              {shown.clips.map((c, i) => (
+                <button key={c.id} type="button" className="chip" aria-pressed={i === clipAt} onClick={() => setClipAt(i)}>
+                  <IconPlay /> <span className="latin">{c.label.la}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {factTypes.includes(q.type) && (
+            <dl className="facts">
+              {q.type === 'origin' && f.origin ? <Fact label={t.origin} v={(f.origin as { la?: string }).la} /> : null}
+              {q.type === 'insertion' && f.insertion ? <Fact label={t.insertion} v={(f.insertion as { la?: string }).la} /> : null}
+              {q.type === 'nerve' && f.nerve ? (
+                <Fact label={t.nerve} v={`${(f.nerve as { la?: string }).la ?? ''} ${(f.nerve as { roots?: string }).roots ? '(' + (f.nerve as { roots?: string }).roots + ')' : ''}`} />
+              ) : null}
+              {q.type === 'action' && f.action ? <Fact label={t.action} v={(f.action as Bi)[lang] ?? (f.action as Bi).en} plain /> : null}
+              {q.type === 'joint' ? <Fact label={t.joint} v={[f.class, f.subtype, f.axes].filter(Boolean).join(', ')} /> : null}
+            </dl>
+          )}
+          {q.clip && <MoverFacts clip={q.clip} named={q.type === 'mover'} />}
+          {isCase && q.case && (
+            <p className="desc">
+              <b>{t.explanation}.</b> {q.case.explain[lang] ?? q.case.explain.en}
+            </p>
+          )}
+          {!isCase && !factTypes.includes(q.type) && c?.desc && <p className="desc">{c.desc[lang] ?? c.desc.en}</p>}
+          {note && (note[lang] ?? note.en) && (
+            <p className="desc note">
+              <b>{f.clinical ? t.clinical : t.lesion}.</b> {note[lang] ?? note.en}
+            </p>
+          )}
+        </div>
         <div className="fb-actions">
           <span className="fb-links">
             {!verdict.ok && !override && q.type !== 'find' && !choices && (
@@ -570,6 +615,24 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
       </section>
       {bottom}
     </div>
+  );
+}
+
+/** Who makes a movement and who gives way, once the answer is in. `named`: the prime movers stand above already. */
+function MoverFacts({ clip, named }: { clip: string; named: boolean }) {
+  const { db, t } = useApp();
+  const def = MOVEMENTS.find((m) => `${m.joint}-${m.movement}-r` === clip);
+  if (!def) return null;
+  const names = (keys: string[]) => [...new Set(keys.map((raw) => {
+    const s = db.byKey.get(raw.replace(/^~/, ''))?.[0];
+    return s ? db.clickedName(s) : raw;
+  }))].join(', ');
+  return (
+    <dl className="facts">
+      {!named && <Fact label={t.rolePrime} v={names(def.prime)} />}
+      <Fact label={t.roleAssist} v={names(def.assist)} />
+      <Fact label={t.roleAnta} v={names(def.anta)} />
+    </dl>
   );
 }
 

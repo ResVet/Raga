@@ -18,13 +18,29 @@ interface Props {
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+/** Row height on a phone held sideways: as tall as the screen lets it be. */
+function useTightRow(low: boolean, n: number) {
+  const fit = () => clamp(Math.floor((window.innerHeight - 88) / n), 22, 34);
+  const [h, setH] = useState(fit);
+  useEffect(() => {
+    if (!low) return;
+    const f = () => setH(fit());
+    f();
+    window.addEventListener('resize', f);
+    return () => window.removeEventListener('resize', f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [low, n]);
+  return h;
+}
+
 /** Dissection depth gauge: one stop per tissue layer, skin at the top, bone at the bottom.
  *  Dragging the handle peels every stop above it; each stop can also be switched on its own. */
 export function DepthGauge(p: Props) {
-  const { t, settings, packProgress, compact } = useApp();
+  const { t, settings, packProgress, compact, low } = useApp();
   const lang = settings.lang;
-  const row = compact ? 34 : 40;
   const n = STOPS.length;
+  const tight = useTightRow(low, n);
+  const row = low ? tight : compact ? 34 : 40;
   const depth = depthOf(p.layers);
   const listRef = useRef<HTMLOListElement>(null);
   const rootRef = useRef<HTMLElement>(null);

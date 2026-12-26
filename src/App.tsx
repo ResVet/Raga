@@ -4,8 +4,9 @@ import { Engine, type Tint } from './engine/Engine';
 import { DB, type SearchItem } from './data/db';
 import { STRINGS, fmt } from './i18n';
 import { Ctx, loadSettings, saveSettings, setNotice, takeNotice, TIER_EFFECTS, type AppCtx, type AtlasState, type Effects, type Selection, type Settings } from './ui/ctx';
-import { LAYERS, REGIONS, layerOf, type LayerId, type RegionId } from './engine/layers';
+import { COMPANION, LAYERS, REGIONS, layerOf, type LayerId, type RegionId } from './engine/layers';
 import type { LandmarkRec, PackId, StructureRec } from './data/types';
+import { JOINT_SITES } from './data/joints';
 import { Header, tierName, type Mode } from './ui/Header';
 import { lowerTier } from './ui/tier';
 import { Search } from './ui/Search';
@@ -21,8 +22,10 @@ import { SettingsDialog } from './ui/Settings';
 import { Mark } from './ui/icons';
 import { regionBoxes, inRegion } from './ui/regions';
 import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
-import { applyEffects, loadMotionModule, motionPlayer, onContextLost, setLandmarkAreas, supportsEffects, tierEffects, type MotionClip, type MotionModule } from './ui/engineExtras';
-import { COMPACT_QUERY, useMedia } from './ui/hooks';
+import { applyEffects, bonesFor, jointRoom, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
+import { bonesOf, clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
+import type { JointId } from './engine/motionTable';
+import { COMPACT_QUERY, LOW_QUERY, useMedia } from './ui/hooks';
 
 type EngineQuality = ConstructorParameters<typeof Engine>[1]['quality'];
 
@@ -42,11 +45,21 @@ const PACK_LAYERS: Partial<Record<PackId, LayerId[]>> = {
   viscera: ['respiratory', 'organs'], lymphoid: ['lymphoid'], skin: ['skin'],
 };
 
+/** The pack of a structure and that of the layer it is shown with (the eyes come with the organs). */
+const packsOf = (rec: StructureRec): PackId[] => {
+  const own = LAYERS.find((l) => l.id === layerOf(rec))?.pack;
+  return own && own !== rec.pack ? [rec.pack, own] : [rec.pack];
+};
+
 // layout constants shared with styles.css
 const GUTTER = 16;
 const GAUGE_W = 176;
 const TRAY_H = 70;
-const BAR_H = 64;
+const HEADER_H = 12 + 52 + 8;
+const BAR_H = 76;
+const BAR_H_COMPACT = 110;
+// held sideways: gutter, header, one line of tools at the foot, panel at the side
+const LOW = { gutter: 12, header: 8 + 44 + 8, foot: 54, side: 300 };
 
 function webglOK() {
   try {
@@ -68,6 +81,7 @@ export default function App() {
   const [settings, setSettingsState] = useState<Settings>(loadSettings);
   const t = STRINGS[settings.lang];
   const compact = useMedia(COMPACT_QUERY);
+  const low = useMedia(LOW_QUERY);
   const holder = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -89,6 +103,7 @@ export default function App() {
   const [isolate, setIsolate] = useState<string[] | null>(null);
   const [undo, setUndo] = useState<{ hidden: string[]; isolate: string[] | null; region: RegionId | null }[]>([]);
   const [attachOn, setAttachOn] = useState(false);
+  const [glass, setGlass] = useState<string[]>([]); // what lies over the muscles of the running movement
   const [sheet, setSheet] = useState<SheetH>('peek');
   const [regionsOpen, setRegionsOpen] = useState(false);
   const [hover, setHover] = useState<{ x: number; y: number; label: string; sub?: string } | null>(null);
@@ -100,12 +115,20 @@ export default function App() {
   const [fxDefaults, setFxDefaults] = useState<Effects>(TIER_EFFECTS[settings.quality]);
   const [fxSupported, setFxSupported] = useState(false);
   // motion
-  const [motionMod, setMotionMod] = useState<MotionModule | null>(null);
   const [motionSide, setMotionSide] = useState<'l' | 'r'>('r');
   const [loadedClip, setLoadedClip] = useState<MotionClip | null>(null);
   const [loadingClip, setLoadingClip] = useState<string | null>(null);
-  const player = useMemo(() => motionPlayer(engine), [engine]);
-  const motionAvailable = !!motionMod && !!player;
+  const [motionJoint, setMotionJoint] = useState<JointId>('shoulder');
+  const [onlyWorking, setOnlyWorking] = useState(true);
+  const clipRun = useRef(0);
+  /** movement named in the address the page was opened with */
+  const [linkClip, setLinkClip] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('m'));
+  /** group or landmark named there, with the bone the landmark is on */
+  const [linkKey, setLinkKey] = useState(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    return h.get('k') ? { key: h.get('k')!, on: h.get('on') } : null;
+  });
+  const player = engine?.motion ?? null;
 
   const setSettings = useCallback((p: Partial<Settings>) => {
     setSettingsState((s) => {
@@ -183,7 +206,6 @@ export default function App() {
         (window as unknown as { __raga: unknown }).__raga = { engine: e, db: d };
       })
       .catch((err) => setBoot({ p: 0, err: String(err), done: false }));
-    loadMotionModule().then(setMotionMod);
     return () => {
       window.clearTimeout(lostTimer);
       offLost();
@@ -201,7 +223,7 @@ export default function App() {
   const ensurePacks = useCallback(
     async (packs: PackId[]) => {
       if (!engine || !db) return;
-      const need = [...new Set(packs)].filter((p) => !engine.isLoaded(p));
+      const need = [...new Set([...packs, ...packs.flatMap((p) => COMPANION[p] ?? [])])].filter((p) => !engine.isLoaded(p));
       await Promise.all(
         need.map((p) =>
           engine
@@ -209,6 +231,9 @@ export default function App() {
             .then(() => {
               setPackProgress((cur) => ({ ...cur, [p]: 1 }));
               if (p === 'attachments') for (const a of db.attachments) if (a.bone) engine.registerAttachmentBone(a.id, a.bone);
+            })
+            .catch((e) => {
+              if (packs.includes(p)) throw e; // the muscles are of use without the eyes
             }),
         ),
       );
@@ -245,12 +270,12 @@ export default function App() {
         const s = h.get('s');
         if (s && db.byId.has(s)) {
           const rec = db.byId.get(s)!;
-          ensurePacks([rec.pack]).then(() => {
+          ensurePacks(packsOf(rec)).then(() => {
             const l = layerOf(rec);
             if (l !== 'attachments') setAtlas((a) => ({ ...a, layers: { ...a.layers, [l]: true } }));
             setSel({ type: 'structure', id: s });
             setSheet('half');
-            engine.frameIds([s], { pad: 2 });
+            window.setTimeout(() => engine.frameIds([s], { pad: 2, dir: engine.bestSide([s]) }), 60);
           });
         }
         // warm the most used packs while the user looks around (fine pointers only)
@@ -311,44 +336,69 @@ export default function App() {
       const o = engine.objects.get(id);
       if (!o) return null;
       o.root.updateMatrixWorld(true);
-      const w = world ?? engine.worldPointOn(id, o.center);
-      return { id, local: o.root.worldToLocal(w.clone()), surface: !!world };
+      const bent = engine.motion.isSoft(o);
+      const w = world ?? (bent ? engine.motion.boxNow(o)!.getCenter(new THREE.Vector3()) : engine.worldPointOn(id, o.center));
+      // a nerve or a rib does not pass through the middle of its own box: the line ends on the nearest spot of its surface
+      const near = engine.motion.hold(id, w);
+      // anything but a bone can bend, so the spot is remembered as a point of the surface as well
+      return { id, local: near && (bent || !world) ? near.local : o.root.worldToLocal(w.clone()), surface: !!world, hold: o.rec.pack === 'skeleton' ? null : near };
     };
     const pp = pickPoint.current;
     pickPoint.current = null;
     if (sel.type === 'structure') setAnchor(make(sel.id, pp && pp.id === sel.id ? pp.p : null));
     else if (sel.type === 'landmark') setAnchor(make(sel.lm.on, engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p))));
-    else setAnchor(sel.ids[0] ? make(sel.ids[0], null) : null);
-  }, [sel, engine]);
+    else {
+      const at = sel.ids.length ? db?.siteOf(sel.key) : undefined;
+      if (at) setAnchor(make(at.on, engine.worldPointOn(at.on, new THREE.Vector3(...at.p))));
+      else setAnchor(sel.ids[0] ? make(sel.ids[0], null) : null);
+    }
+  }, [sel, engine, db]);
 
   // clips the selected muscle or joint can play
   const selClips = useMemo((): MotionClip[] => {
-    if (!motionMod || !db || sel?.type !== 'structure') return [];
-    const rec = db.byId.get(sel.id);
+    if (!db || !sel || sel.type === 'landmark') return [];
+    // a muscle with several heads or a joint of several bones is picked as a whole
+    const rec = db.byId.get(sel.type === 'structure' ? sel.id : sel.ids[0]);
+    if (sel.type === 'concept') return clipsForKey(db, sel.key, rec?.side ?? 'r').slice(0, 4);
     if (!rec || (rec.pack !== 'muscles' && rec.pack !== 'joints')) return [];
-    try {
-      const key = rec.pack === 'muscles' ? muscleKeyOf(rec) : db.parentConcept(rec) ?? rec.k;
-      let list = motionMod.clipsForKey(db, key, rec.side ?? 'r');
-      // the movement table lists some muscles under the key of each head only
-      if ((!Array.isArray(list) || !list.length) && key !== rec.k) list = motionMod.clipsForKey(db, rec.k, rec.side ?? 'r');
-      return Array.isArray(list) ? list.slice(0, 4) : [];
-    } catch {
-      return [];
-    }
-  }, [motionMod, db, sel, muscleKeyOf]);
+    const key = rec.pack === 'muscles' ? muscleKeyOf(rec) : db.parentConcept(rec) ?? rec.k;
+    let list = clipsForKey(db, key, rec.side ?? 'r');
+    // the movement table lists some muscles under the key of each head only
+    if (!list.length && key !== rec.k) list = clipsForKey(db, rec.k, rec.side ?? 'r');
+    return list.slice(0, 4);
+  }, [db, sel, muscleKeyOf]);
 
-  const jointClips = useMemo((): MotionClip[] => {
-    if (!motionMod || !db) return [];
-    try {
-      const list = motionMod.jointClips(db, motionSide);
-      return Array.isArray(list) ? list : [];
-    } catch {
-      return [];
-    }
-  }, [motionMod, db, motionSide]);
+  const jointClips = useMemo(() => (db ? clipsOfJoints(db, motionSide) : []), [db, motionSide]);
+
+  // while a movement plays: the bones and the muscles that take part in it, unless the whole body is wanted
+  const working = useMemo(() => {
+    if (!loadedClip || !onlyWorking || !db) return null;
+    const ids = new Set([...loadedClip.muscles, ...loadedClip.assist, ...loadedClip.stretch]);
+    for (const id of bonesOf(loadedClip, db.structures.filter((r) => r.pack === 'skeleton' || r.pack === 'joints').map((r) => r.id))) ids.add(id);
+    return ids;
+  }, [loadedClip, onlyWorking, db]);
 
   // ------------------------------------------------------------------ push atlas state into the engine
   const inAtlas = mode === 'atlas' || mode === 'motion';
+  /** The painted origins and insertions to show: those of the selected muscle, or all on the selected bone. */
+  const areas = useMemo(() => {
+    if (!db || !attachOn) return [];
+    if (sel?.type === 'structure') {
+      const rec = db.byId.get(sel.id);
+      if (rec?.pack === 'skeleton') return (db.attByBone.get(rec.id) ?? []).map((a) => a.id);
+      if (rec?.pack !== 'muscles') return [];
+      const keys = new Set([muscleKeyOf(rec), rec.k, ...siblingsOf(rec).map((id) => db.byId.get(id)!.k)]);
+      return db.attachmentsOf(keys, rec.side ?? 'r').map((a) => a.id);
+    }
+    if (sel?.type === 'concept') {
+      // a whole muscle picked through the search: all its heads
+      const recs = sel.ids.map((id) => db.byId.get(id)!).filter((r) => r?.pack === 'muscles');
+      if (recs.length) return db.attachmentsOf([sel.key, ...recs.map((r) => r.k)], recs[0].side ?? 'r').map((a) => a.id);
+      return sel.ids.flatMap((id) => (db.byId.get(id)?.pack === 'skeleton' ? (db.attByBone.get(id) ?? []).map((a) => a.id) : []));
+    }
+    return [];
+  }, [db, attachOn, sel, muscleKeyOf, siblingsOf]);
+
   useEffect(() => {
     if (!engine || !db || !boot.done || !inAtlas) return;
     engine.batch(() => {
@@ -361,7 +411,11 @@ export default function App() {
       engine.setColorMode(atlas.colorMode);
       engine.setClip(atlas.clip);
       engine.setHidden(hidden);
-      engine.setIsolate(isolate);
+      // a muscle lies over its own origin and insertion: while these are shown it is only an outline on the bones
+      const bare = areas.length > 0 && !loadedClip;
+      const ground = bare ? [...areas, ...bonesFor(db, areas, [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id))] : [];
+      if (bare) engine.setLayer('skeleton', true);
+      engine.setIsolate(bare ? new Set([...ground, ...selIds]) : (working ?? isolate));
       if (atlas.region && atlas.region !== 'body') {
         const def = REGIONS.find((r) => r.id === atlas.region)!;
         engine.setRegion(regionBoxes(engine, atlas.region), def.path ?? null);
@@ -370,11 +424,19 @@ export default function App() {
       if (sel?.type === 'structure') {
         for (const id of selIds) tints.set(id, id === sel.id ? 'select' : 'related');
       } else if (sel?.type === 'concept') {
-        for (const id of sel.ids) tints.set(id, 'select');
+        const tint: Tint = db.showing(sel.key).as === 'place' ? 'related' : 'select';
+        for (const id of sel.ids) tints.set(id, tint);
       }
+      if (bare) for (const id of selIds) if (db.byId.get(id)?.pack === 'muscles') tints.set(id, 'outline');
       engine.setTint(tints);
-      const focus = new Set<string>(selIds);
-      engine.setXray(atlas.xray && focus.size > 0, focus);
+      // the muscles that work are seen through what lies over them
+      const veil = !!loadedClip && onlyWorking && glass.length > 0 && !atlas.xray;
+      const focus = new Set<string>(bare ? [...ground, ...selIds] : selIds);
+      if (veil) {
+        for (const id of engine.objects.keys()) focus.add(id);
+        for (const id of glass) focus.delete(id);
+      }
+      engine.setXray((veil || atlas.xray) && focus.size > 0, focus, veil ? 0.3 : 0.1);
       let lms: LandmarkRec[] = [];
       let hl: string | null = null;
       if (sel?.type === 'structure' && db.byId.get(sel.id)?.pack === 'skeleton') lms = (db.lmByBone.get(sel.id) ?? []).filter((l) => !l.variant && l.k !== db.byId.get(sel.id)!.k);
@@ -385,59 +447,61 @@ export default function App() {
       engine.setLandmarks(lms, hl);
       setLandmarkAreas(engine, lms, hl);
       lmShown.current = { list: lms, hl };
-      let att: string[] = [];
-      if (attachOn && sel?.type === 'structure') {
-        const rec = db.byId.get(sel.id)!;
-        if (rec.pack === 'skeleton') att = (db.attByBone.get(rec.id) ?? []).map((a) => a.id);
-        else if (rec.pack === 'muscles') {
-          const mk = muscleKeyOf(rec);
-          const keys = new Set([mk, rec.k, ...siblingsOf(rec).map((id) => db.byId.get(id)!.k)]);
-          att = db.attachments.filter((a) => keys.has(a.m) && a.side === (rec.side ?? 'r')).map((a) => a.id);
-        }
-      }
-      engine.setAttachments(att);
+      engine.setAttachments(areas);
     });
     engine.setExplode(loadedClip ? 0 : atlas.explode);
-  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, sel, selIds, attachOn, muscleKeyOf, siblingsOf, loadedClip]);
+  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, areas, loadedClip, onlyWorking, glass]);
 
   useEffect(() => {
-    if (attachOn) ensurePacks(['attachments']);
+    if (!attachOn) return;
+    ensurePacks(['attachments']).catch(() => {
+      setAttachOn(false);
+      toast(t.layerFailed);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachOn, ensurePacks]);
 
   // the engine centres the specimen in the area the glass leaves free
-  const rightPanel = inAtlas && (!!sel || (mode === 'motion' && motionAvailable));
+  const rightPanel = inAtlas && (!!sel || mode === 'motion' || (low && regionsOpen));
   useEffect(() => {
     // a quiz station measures its own panels and sets the insets itself (ui/QuizStation.tsx)
     if (!engine || mode === 'quiz') return;
     const apply = () => {
       const w = window.innerWidth, h = window.innerHeight;
-      const safeB = probe.current ? parseFloat(getComputedStyle(probe.current).paddingBottom) || 0 : 0;
+      const safe = probe.current ? getComputedStyle(probe.current) : null;
+      const safeB = parseFloat(safe?.paddingBottom ?? '') || 0, safeT = parseFloat(safe?.paddingTop ?? '') || 0;
       let left = 0, right = 0, bottom = 0;
-      if (inAtlas) {
-        const bar = loadedClip ? BAR_H + 10 : 0;
+      if (inAtlas && low) {
+        left = LOW.gutter + 44;
+        right = rightPanel ? LOW.gutter + LOW.side : 0;
+        bottom = LOW.gutter + safeB + LOW.foot;
+      } else if (inAtlas) {
+        const bar = loadedClip ? (compact ? BAR_H_COMPACT : BAR_H) + 10 : 0;
         if (!compact) {
           left = GUTTER * 2 + GAUGE_W;
           right = rightPanel ? GUTTER * 2 + (w >= 1200 ? 372 : 336) : 0;
           bottom = GUTTER + TRAY_H + 8 + bar;
         } else {
           left = GUTTER + 44;
-          const sheetH = rightPanel ? (sheet === 'peek' ? 112 : Math.round(h * 0.5)) : 0;
+          const sheetH = rightPanel ? (sheet === 'peek' ? (sel ? 112 : 78) : Math.round(h * 0.5)) : 0;
           bottom = GUTTER + 64 + safeB + 8 + sheetH + bar;
         }
       }
-      engine.setInsets(left, right, bottom);
+      engine.setInsets(left, right, bottom, (low ? LOW.header : HEADER_H) + safeT);
     };
     apply();
     window.addEventListener('resize', apply);
     return () => window.removeEventListener('resize', apply);
-  }, [engine, mode, inAtlas, rightPanel, sheet, compact, loadedClip]);
+  }, [engine, mode, inAtlas, rightPanel, sheet, compact, low, loadedClip, sel]);
 
-  // keep the URL pointing at the selection
+  // keep the URL pointing at the selection and the movement, so that it can be shared
   useEffect(() => {
-    if (!inAtlas) return;
-    const h = sel?.type === 'structure' ? `#s=${sel.id}` : '';
+    if (!inAtlas || linkClip || linkKey || !boot.done) return;
+    const at = !sel ? '' : sel.type === 'structure' ? `s=${sel.id}` : sel.type === 'landmark' ? `k=${sel.lm.k}&on=${sel.lm.on}` : `k=${sel.key}`;
+    const parts = [at, loadedClip ? `m=${loadedClip.id}` : ''].filter(Boolean);
+    const h = parts.length ? `#${parts.join('&')}` : '';
     if (window.location.hash !== h) history.replaceState(null, '', h || window.location.pathname + window.location.search);
-  }, [sel, inAtlas]);
+  }, [sel, inAtlas, loadedClip, linkClip, linkKey, boot.done]);
 
   // ------------------------------------------------------------------ picking and hover
   useEffect(() => {
@@ -457,8 +521,9 @@ export default function App() {
       if (!rec) return;
       if (rec.pack === 'attachments') {
         const a = db.attachments.find((x) => x.id === rec.id);
-        const ids = a ? db.structures.filter((s) => s.pack === 'muscles' && s.side === a.side && (s.k === a.m || db.parentConcept(s) === a.m)).map((s) => s.id) : [];
-        if (ids.length) setSel({ type: 'structure', id: ids[0] });
+        const of = a ? new Set([a.m, ...(a.with ?? [])]) : null;
+        const own = of && db.structures.find((s) => s.pack === 'muscles' && s.side === a!.side && (of.has(s.k) || of.has(db.parentConcept(s) ?? '')));
+        if (own) setSel({ type: 'structure', id: own.id });
         return;
       }
       pickPoint.current = { id: rec.id, p: hit.point.clone() };
@@ -468,7 +533,7 @@ export default function App() {
     const offDbl = engine.onDoublePick((hit) => {
       if (!active()) return;
       const rec = db.byId.get(hit.id);
-      if (rec) engine.frameIds(siblingsOf(rec), { pad: 1.6 });
+      if (rec) engine.frameIds(siblingsOf(rec), { pad: compact ? 1.25 : 1.6 });
     });
     const offHover = engine.onHover(({ id, x, y, landmark }) => {
       if (!active() || !id) {
@@ -483,7 +548,7 @@ export default function App() {
       if (!rec) return setHover(null);
       if (rec.pack === 'attachments') {
         const a = db.attachments.find((z) => z.id === id);
-        if (a) setHover({ x, y, label: db.latin(a.m), sub: a.kind === 'origin' ? t.originLegend : t.insertionLegend });
+        if (a) setHover({ x, y, label: db.attachmentName(a), sub: a.kind === 'origin' ? t.originLegend : t.insertionLegend });
         return;
       }
       const mk = muscleKeyOf(rec);
@@ -494,7 +559,7 @@ export default function App() {
       offDbl();
       offHover();
     };
-  }, [engine, db, t, muscleKeyOf, siblingsOf]);
+  }, [engine, db, t, muscleKeyOf, siblingsOf, compact]);
 
   // ------------------------------------------------------------------ actions
   const pushUndo = () => setUndo((u) => [...u.slice(-30), { hidden, isolate, region: atlas.region }]);
@@ -514,7 +579,7 @@ export default function App() {
   const showLayerFor = async (rec: StructureRec) => {
     const layer = layerOf(rec);
     if (layer === 'attachments') return;
-    await ensurePacks([rec.pack]);
+    await ensurePacks(packsOf(rec));
     setAtlas((a) => (a.layers[layer] ? a : { ...a, layers: { ...a.layers, [layer]: true } }));
   };
 
@@ -522,6 +587,83 @@ export default function App() {
     if (isolate && ids.some((id) => !isolate.includes(id))) setIsolate(null);
     if (hidden.some((h) => ids.includes(h))) setHidden(hidden.filter((h) => !ids.includes(h)));
     if (atlas.region && engine && ids.some((id) => engine.objects.get(id) && !inRegion(engine, id, atlas.region!))) setAtlas((a) => ({ ...a, region: null }));
+  };
+
+  // a bone that is shown alone because others hide the landmark that was asked for; it ends with that landmark
+  const alone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!alone.current || (sel?.type === 'landmark' && sel.lm.on === alone.current) || (sel?.type === 'structure' && sel.id === alone.current)) return;
+    const id = alone.current;
+    alone.current = null;
+    setIsolate((v) => (v?.length === 1 && v[0] === id ? null : v));
+  }, [sel]);
+
+  // an X-ray view that came on by itself ends with the structure it was for
+  const through = useRef(false);
+  useEffect(() => {
+    if (!through.current) return;
+    through.current = false;
+    setAtlas((a) => ({ ...a, xray: false }));
+  }, [sel]);
+
+  /** Goes on once some of the structures are on the stage; a layer that was just switched on takes a moment. */
+  const whenShown = (ids: string[], then: () => void) => {
+    let tries = 0;
+    const look = () => {
+      if (++tries > 80 || ids.some((id) => engine?.objects.get(id)?.root.visible)) then();
+      else window.setTimeout(look, 30);
+    };
+    window.setTimeout(look, 60);
+  };
+
+  // origins and insertions were asked for: the camera turns to the side on which they are seen best
+  const toAreas = useRef(false);
+  useEffect(() => {
+    if (!engine || !areas.length || !toAreas.current) return;
+    toAreas.current = false;
+    if (sel?.type === 'structure' && db?.byId.get(sel.id)?.pack === 'skeleton') return;
+    whenShown(areas, () => {
+      const box = new THREE.Box3();
+      for (const id of [...areas, ...selIds]) {
+        const o = engine.objects.get(id);
+        if (o) box.union(o.box);
+      }
+      const dir = engine.faceOn(areas, (id) => engine.objects.get(id)?.layer === 'skeleton');
+      if (!box.isEmpty()) engine.frameBox(box, { dir: dir ?? undefined, pad: compact ? 1.12 : 1.25 });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areas]);
+
+  /** Flies to a landmark. Where other bones stand in the way its own bone is shown alone. */
+  const goLandmark = (lm: LandmarkRec, dist: number, outwards = false) => {
+    if (!engine) return;
+    const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
+    const n = new THREE.Vector3(...lm.n), o = engine.objects.get(lm.on);
+    if (outwards && o) n.multiplyScalar(0.6).add(p.clone().sub(o.center).normalize().multiplyScalar(0.4));
+    if (engine.covered(p, engine.framePoint(p, n, dist), lm.on) && !isolate) {
+      alone.current = lm.on;
+      setIsolate([lm.on]);
+    }
+  };
+
+  /** Frames structures from their clearest side; a small joint of long bones is looked at from close by. */
+  const flyToIds = (ids: string[], pad: number, key?: string) => {
+    if (!engine) return;
+    const site = key ? JOINT_SITES[key] : undefined, at = site && db?.siteOf(key!);
+    const dir = site ? new THREE.Vector3(...site.from) : engine.bestSide(ids);
+    // a deep nerve or vessel under the muscles: what lies over it is faded until something else is chosen
+    const view = dir ?? engine.camera.position.clone().sub(engine.controls.target);
+    if (!loadedClip && !isolate && ids.some((id) => engine.objects.get(id)?.root.visible) && engine.visibleShare(ids, view) < 0.2)
+      setAtlas((a) => {
+        if (a.xray) return a;
+        through.current = true;
+        return { ...a, xray: true };
+      });
+    if (at) return engine.frameBox(jointRoom(engine, at), { pad, dir });
+    // a short piece of a vessel or nerve means little without what is around it
+    const o = ids.length === 1 ? engine.objects.get(ids[0]) : undefined;
+    const least = o && (o.layer === 'arteries' || o.layer === 'veins' || o.layer === 'nerves') ? 0.055 / Math.max(o.radius, 0.004) : 0;
+    engine.frameIds(ids, { pad: Math.max(pad, least), dir });
   };
 
   const pickSearch = async (it: SearchItem) => {
@@ -536,10 +678,7 @@ export default function App() {
       revealIds([lm.on]);
       setSel({ type: 'landmark', lm });
       setSheet('half');
-      const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-      const o = engine.objects.get(lm.on);
-      const out = o ? p.clone().sub(o.center).normalize() : new THREE.Vector3(...lm.n);
-      engine.framePoint(p, new THREE.Vector3(...lm.n).multiplyScalar(0.6).add(out.multiplyScalar(0.4)), Math.max(0.2, (o?.radius ?? 0.1) * 1.5));
+      window.setTimeout(() => goLandmark(lm, Math.max(0.2, (engine.objects.get(lm.on)?.radius ?? 0.1) * 1.5), true), 60);
       return;
     }
     if (!it.ids.length) {
@@ -548,8 +687,9 @@ export default function App() {
       return;
     }
     const recs = it.ids.map((id) => db.byId.get(id)!).filter(Boolean);
+    // one side of what is paired; the skull or the mediastinum stays whole
     const right = recs.filter((r) => r.side === 'r');
-    const chosen = right.length ? right : recs.filter((r) => r.side === null).length ? recs.filter((r) => r.side === null) : recs;
+    const chosen = right.length && recs.every((r) => r.side) ? right : recs;
     for (const r of chosen.slice(0, 1)) await showLayerFor(r);
     await ensurePacks([...new Set(chosen.map((r) => r.pack))]);
     const layers = new Set(chosen.map((r) => layerOf(r)).filter((l) => l !== 'attachments') as LayerId[]);
@@ -559,23 +699,86 @@ export default function App() {
     if (it.type === 'structure' && ids.length === 1) setSel({ type: 'structure', id: ids[0] });
     else setSel({ type: 'concept', key: it.key, ids });
     setSheet('half');
-    window.setTimeout(() => engine.frameIds(ids, { pad: 1.7 }), 30);
+    whenShown(ids, () => flyToIds(ids, compact ? 1.25 : 1.7, it.key));
   };
 
   const onKey = (key: string) => {
     if (!db) return;
+    if (key.startsWith('motion:')) {
+      // a movement from the quiz
+      const clip = clipsOfJoints(db, 'r').find((c) => c.id === key.slice(7));
+      setSel(null);
+      setMode('motion');
+      setMotionSide('r');
+      if (clip) void playClip(clip);
+      return;
+    }
     const it = db.search.find((s) => s.key === key && s.type !== 'landmark') ?? db.search.find((s) => s.key === key);
     if (it) pickSearch(it);
     else setSel({ type: 'concept', key, ids: [] });
   };
+
+  /** Opens one mesh: its layer is shown and the camera goes there. */
+  const openStructure = (id: string) => {
+    const rec = db?.byId.get(id);
+    if (!rec) return;
+    if (modeRef.current !== 'atlas' && modeRef.current !== 'motion') setMode('atlas');
+    revealIds([id]);
+    void showLayerFor(rec)
+      .then(() => {
+        setSel({ type: 'structure', id });
+        setSheet('half');
+        whenShown([id], () => flyToIds([id], compact ? 1.25 : 1.7));
+      })
+      .catch(() => toast(t.layerFailed));
+  };
+
+  // an address that is typed or followed while the page is open
+  const openHash = useRef(() => {});
+  openHash.current = () => {
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    const s = h.get('s'), k = h.get('k'), m = h.get('m');
+    if (s) openStructure(s);
+    else if (k) setLinkKey({ key: k, on: h.get('on') });
+    if (m) setLinkClip(m);
+  };
+  useEffect(() => {
+    const on = () => openHash.current();
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+
+  // the entries a reader came from while following links in the tag; picking something elsewhere starts anew
+  const [trail, setTrail] = useState<NonNullable<Selection>[]>([]);
+  const linked = useRef(false);
+  useEffect(() => {
+    if (!linked.current) setTrail((v) => (v.length ? [] : v));
+    linked.current = false;
+  }, [sel]);
+  const follow = (go: () => void) => {
+    if (!sel) return go();
+    linked.current = true;
+    setTrail((v) => [...v.slice(-30), sel]);
+    go();
+  };
+  const goBack = () => {
+    const last = trail[trail.length - 1];
+    if (!last || !db) return;
+    linked.current = true;
+    setTrail(trail.slice(0, -1));
+    if (last.type === 'landmark') onLandmark(last.lm.k, last.lm.on);
+    else if (last.type === 'concept') onKey(last.key);
+    else openStructure(last.id);
+  };
+  const cameFrom = (s: NonNullable<Selection> | undefined) =>
+    !s || !db ? null : s.type === 'landmark' ? db.latin(s.lm.k) : s.type === 'concept' ? db.latin(s.key) : db.latin(db.byId.get(s.id)?.k ?? s.id);
 
   const onLandmark = (key: string, boneId: string) => {
     if (!db || !engine) return;
     const lm = (db.lmByKey.get(key) ?? []).find((l) => l.on === boneId) ?? db.lmByKey.get(key)?.[0];
     if (!lm) return onKey(key);
     setSel({ type: 'landmark', lm });
-    const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-    engine.framePoint(p, new THREE.Vector3(...lm.n), 0.18);
+    goLandmark(lm, 0.18);
   };
 
   // hovering a landmark in the tag lights up its area; after a short pause the camera flies to it
@@ -585,10 +788,7 @@ export default function App() {
     const key = lm?.k ?? hl;
     engine.highlightLandmark(key);
     setLandmarkAreas(engine, list, key);
-    if (lm && fly) {
-      const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-      engine.framePoint(p, new THREE.Vector3(...lm.n), 0.2);
-    }
+    if (lm && fly) goLandmark(lm, 0.2);
   };
 
   const onRegion = async (r: RegionId) => {
@@ -615,14 +815,14 @@ export default function App() {
     if (sel.type === 'landmark') {
       const p = engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p));
       engine.framePoint(p, new THREE.Vector3(...sel.lm.n), 0.16);
-    } else engine.frameIds(selIds, { pad: 1.6 });
+    } else flyToIds(selIds, compact ? 1.25 : 1.6, sel.type === 'concept' ? sel.key : undefined);
   };
 
   const isolateSel = () => {
     if (!selIds.length) return;
     pushUndo();
     setIsolate(selIds);
-    window.setTimeout(() => engine?.frameIds(selIds, { pad: 1.5 }), 30);
+    window.setTimeout(() => engine?.frameIds(selIds, { pad: compact ? 1.2 : 1.5 }), 30);
   };
 
   const toggleIsolate = () => {
@@ -667,30 +867,78 @@ export default function App() {
     a.click();
   };
 
-  // ------------------------------------------------------------------ motion
-  const playClip = async (clip: MotionClip, frame: boolean) => {
-    if (!player) return;
-    setLoadingClip(clip.id);
+  const share = async () => {
+    const url = window.location.href;
     try {
-      await ensurePacks(clip.packs);
-      const layers = clip.packs.flatMap((pk) => PACK_LAYERS[pk] ?? []);
-      setAtlas((a) => ({ ...a, explode: 0, layers: { ...a.layers, ...Object.fromEntries(layers.map((l) => [l, true])) } }));
-      player.play(clip, { loop: true, speed: 1 });
-      setLoadedClip(clip);
-      if (frame && engine) window.setTimeout(() => engine.frameIds([...clip.muscles, ...clip.stretch], { pad: 1.5 }), 40);
-    } catch {
-      toast(t.layerFailed);
-    } finally {
-      setLoadingClip(null);
+      // a phone has its own sheet for this; on a computer the clipboard is quicker
+      if (compact && navigator.share) await navigator.share({ title: 'Raga', url });
+      else {
+        await navigator.clipboard.writeText(url);
+        toast(t.linkCopied);
+      }
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') toast(t.linkFailed);
     }
   };
 
-  const stopClip = useCallback(() => {
+  // ------------------------------------------------------------------ motion
+  const playClip = async (clip: MotionClip) => {
+    if (!player || !engine) return;
+    const run = ++clipRun.current;
+    setLoadingClip(clip.id);
     try {
-      player?.stop();
+      await Promise.all([ensurePacks(clip.packs), player.prepare(clip)]);
+      // the muscles may have arrived only now: tie them up before the first frame
+      await player.prepare(clip);
+      if (run !== clipRun.current) return;
+      const layers = clip.packs.flatMap((pk) => PACK_LAYERS[pk] ?? []);
+      setAtlas((a) => ({ ...a, explode: 0, layers: { ...a.layers, ...Object.fromEntries(layers.map((l) => [l, true])) } }));
+      player.play(clip);
+      setLoadedClip(clip);
+      setMotionJoint(clip.joint);
+      if (compact) setSheet('peek');
+      whenShown(clip.muscles, () => {
+        const v = run === clipRun.current ? player.view(clip) : null;
+        if (!v) return;
+        setGlass(v.fade);
+        engine.frameBox(v.box, { dir: v.dir, pad: 1.02 });
+      });
     } catch {
-      /* already stopped */
+      if (run === clipRun.current) toast(t.layerFailed);
+    } finally {
+      if (run === clipRun.current) setLoadingClip(null);
     }
+  };
+
+  // open the movement a link points at
+  useEffect(() => {
+    if (!linkClip || !boot.done || !player || !db) return;
+    const s = linkClip.endsWith('-l') ? 'l' : 'r';
+    const solo = /^m:([^:]+?)(-[lr]|:.+)$/.exec(linkClip);
+    const clip = (solo ? clipsForKey(db, solo[1], s) : clipsOfJoints(db, s)).find((c) => c.id === linkClip);
+    setLinkClip(null);
+    if (!clip) return;
+    if (!solo) setMode('motion');
+    setMotionSide(s);
+    void playClip(clip);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkClip, boot.done, player, db]);
+
+  // open the group or landmark a link points at
+  useEffect(() => {
+    if (!linkKey || !boot.done || !db || !engine) return;
+    const { key, on } = linkKey;
+    setLinkKey(null);
+    const bone = on ? db.byId.get(on) : undefined;
+    if (bone) void showLayerFor(bone).then(() => onLandmark(key, bone.id));
+    else if (db.search.some((x) => x.key === key)) onKey(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkKey, boot.done, db, engine]);
+
+  const stopClip = useCallback(() => {
+    clipRun.current++;
+    player?.stop();
+    setLoadingClip(null);
     setLoadedClip(null);
   }, [player]);
 
@@ -730,8 +978,8 @@ export default function App() {
   }, [inAtlas, mode, engine]);
 
   const ctx: AppCtx | null = useMemo(
-    () => (engine && db ? { engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, fxDefaults, fxSupported } : null),
-    [engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, fxDefaults, fxSupported],
+    () => (engine && db ? { engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, low, fxDefaults, fxSupported } : null),
+    [engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, low, fxDefaults, fxSupported],
   );
 
   const ready = !!ctx && boot.done;
@@ -745,26 +993,47 @@ export default function App() {
       onFocus={focusSel}
       onIsolate={isolateSel}
       onHide={hideSel}
-      onKey={onKey}
-      onLandmark={onLandmark}
+      onKey={(k) => follow(() => onKey(k))}
+      onLandmark={(k, on) => follow(() => onLandmark(k, on))}
       onLandmarkHover={onLandmarkHover}
+      from={cameFrom(trail[trail.length - 1])}
+      onBack={goBack}
       attachOn={attachOn}
-      onToggleAttach={() => setAttachOn((v) => !v)}
+      onToggleAttach={() => {
+        toAreas.current = !attachOn;
+        setAttachOn(!attachOn);
+      }}
       onQuiz={(k) => {
         setQuizFocus(k);
         setMode('quiz');
       }}
-      clips={player ? selClips : []}
-      onPlayClip={(c) => playClip(c, false)}
+      clips={selClips}
+      onPlayClip={playClip}
       playingId={loadedClip?.id ?? null}
     />
   );
-  const motionPanel = motionAvailable && (
-    <MotionPanel clips={jointClips} side={motionSide} onSide={setMotionSide} onPlay={(c) => playClip(c, true)} currentId={loadedClip?.id ?? null} loadingId={loadingClip} />
+  const motionPanel = (
+    <MotionPanel
+      clips={jointClips}
+      side={motionSide}
+      onSide={(s) => {
+        setMotionSide(s);
+        // the movement that is playing changes sides with the switch
+        const same = loadedClip && !loadedClip.solo && !(loadedClip.def.both && !loadedClip.def.sided) && db ? clipsOfJoints(db, s).find((c) => c.def === loadedClip.def) : null;
+        if (same) void playClip(same);
+      }}
+      joint={motionJoint}
+      onJoint={setMotionJoint}
+      onPlay={playClip}
+      onMuscle={onKey}
+      current={loadedClip}
+      loadingId={loadingClip}
+      player={player}
+    />
   );
 
   return (
-    <div className="app" data-quality={settings.quality} data-mode={mode} data-intro={intro || undefined} data-compact={compact || undefined} onPointerDownCapture={() => boot.done && !touched && setTouched(true)}>
+    <div className="app" data-quality={settings.quality} data-mode={mode} data-intro={intro || undefined} data-compact={compact || undefined} data-clip={(inAtlas && !!loadedClip) || undefined} onPointerDownCapture={() => boot.done && !touched && setTouched(true)}>
       <div className="stage">
         <div className="viewport" ref={holder} onPointerDown={() => setTouched(true)} />
         {ready && (
@@ -781,7 +1050,7 @@ export default function App() {
                       onOpacity={(l, v) => setAtlas((a) => ({ ...a, opacity: { ...a.opacity, [l]: v } }))}
                       onColorMode={(m) => setAtlas((a) => ({ ...a, colorMode: m }))}
                     />
-                    <BodyMap region={atlas.region} onRegion={onRegion} className="glass settle" />
+                    {mode === 'atlas' && <BodyMap region={atlas.region} onRegion={onRegion} className="glass settle" />}
                   </div>
                 ) : (
                   <DepthGauge
@@ -795,10 +1064,10 @@ export default function App() {
                 )}
                 {sel ? (
                   tag
-                ) : mode === 'motion' && motionPanel ? (
+                ) : mode === 'motion' ? (
                   compact ? (
                     <Sheet h={sheet} onH={setSheet} label={t.sheetHandle} className="motion-sheet">
-                      <div className="sheet-scroll">{motionPanel}</div>
+                      {motionPanel}
                     </Sheet>
                   ) : (
                     <aside className="side-panel glass settle">{motionPanel}</aside>
@@ -812,7 +1081,7 @@ export default function App() {
                   </Sheet>
                 )}
                 <div className={`tray-dock ${rightPanel ? 'with-right' : ''}`}>
-                  {loadedClip && player && <MotionBar player={player} clip={loadedClip} onStop={stopClip} />}
+                  {loadedClip && player && <MotionBar player={player} clip={loadedClip} only={onlyWorking} onOnly={setOnlyWorking} onStop={stopClip} />}
                   <InstrumentTray
                     atlas={atlas}
                     onChange={(patch) => setAtlas((a) => ({ ...a, ...patch }))}
@@ -825,6 +1094,7 @@ export default function App() {
                     onReset={resetView}
                     onView={view}
                     onShot={shot}
+                    onShare={share}
                     motionLoaded={!!loadedClip}
                     onRegions={compact ? () => setRegionsOpen((v) => !v) : undefined}
                     regionsOpen={regionsOpen}
@@ -852,7 +1122,6 @@ export default function App() {
             setSettings={setSettings}
             mode={mode}
             onMode={setMode}
-            motionAvailable={motionAvailable}
             compact={compact}
             search={ctx && !compact ? (
               <Ctx.Provider value={ctx}>

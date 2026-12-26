@@ -64,42 +64,31 @@ vec3 org_perturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir){
 }
 `;
 
-/** Vertex rig: muscle bulge plus up to four chained joint rotations, all in world space. */
+/** Soft tissue in motion: every vertex follows four nodes of the baked muscle simulation (soft.ts, motion.ts). */
 export const RIG_GLSL = /* glsl */ `
-attribute vec4 rigW; // how far this vertex follows each of the four joints of its limb (rigWeights.ts)
-attribute vec4 rigP; // pull toward the insertion: fibre direction * sqrt(share) in xyz, straight share in w
+attribute vec4 aNode;  // numbers of four nodes within the block of this structure
+attribute vec4 aNodeW; // their weights
 uniform float uRigOn;
-uniform vec4 uJP[4]; // pivot xyz
-uniform vec4 uJA[4]; // rotation axis, angle (rad)
-uniform vec3 uPull;      // how far the insertion of this muscle has moved from rest
-uniform vec4 uBulge;     // belly centre xyz, half length
-uniform vec4 uBulgeAxis; // belly axis xyz, radial swelling
-uniform float uShorten;  // axial shortening of the belly
-vec3 rig_rot(vec3 v, vec3 a, float ang){
-  float c=cos(ang), s=sin(ang);
-  return v*c + cross(a,v)*s + a*dot(a,v)*(1.0-c);
-}
-void rig_apply(inout vec3 p, inout vec3 n){
-  if (uBulgeAxis.w > 0.0 || uShorten > 0.0) {
-    vec3 a = uBulgeAxis.xyz;
-    vec3 d = p - uBulge.xyz;
-    float z = dot(d, a);
-    float s = z / max(uBulge.w, 1e-4);
-    float prof = max(0.0, 1.0 - s*s);
-    vec3 rv = d - a*z;
-    float rho = length(rv);
-    if (rho > 1e-5 && abs(s) < 1.0) n = normalize(n + a*dot(n, rv/rho)*rho*uBulgeAxis.w*2.0*s/max(uBulge.w,1e-4));
-    p += rv*(uBulgeAxis.w*prof) - a*(z*uShorten*prof);
+uniform float uNodeBase; // first node of the block
+uniform float uFront; // metres by which it is drawn nearer to the camera than it is
+uniform highp sampler2D uNodeTex; // three texels per node: the rows of its motion, rest to posed
+void rig_apply(inout vec3 p, inout vec3 n, vec3 fibre, out float strain){
+  vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+  int width = textureSize(uNodeTex, 0).x;
+  for (int k = 0; k < 4; k++) {
+    float w = aNodeW[k];
+    if (w <= 0.0) continue;
+    int i = int(uNodeBase + aNode[k] + 0.5) * 3;
+    ivec2 t = ivec2(i % width, i / width);
+    r0 += w * texelFetch(uNodeTex, t, 0);
+    r1 += w * texelFetch(uNodeTex, t + ivec2(1, 0), 0);
+    r2 += w * texelFetch(uNodeTex, t + ivec2(2, 0), 0);
   }
-  for (int j = 3; j >= 0; j--) {
-    float w = rigW[j];
-    if (w > 0.0005) {
-      float ang = uJA[j].w * w;
-      p = uJP[j].xyz + rig_rot(p - uJP[j].xyz, uJA[j].xyz, ang);
-      n = rig_rot(n, uJA[j].xyz, ang);
-    }
-  }
-  p += rigP.xyz * dot(rigP.xyz, uPull) + uPull * rigP.w;
+  vec4 q = vec4(p, 1.0);
+  p = vec3(dot(r0, q), dot(r1, q), dot(r2, q));
+  vec3 c0 = cross(r1.xyz, r2.xyz), c1 = cross(r2.xyz, r0.xyz), c2 = cross(r0.xyz, r1.xyz);
+  n = normalize(vec3(dot(c0, n), dot(c1, n), dot(c2, n)));
+  strain = length(vec3(dot(r0.xyz, fibre), dot(r1.xyz, fibre), dot(r2.xyz, fibre))) - 1.0;
 }
 `;
 
@@ -114,12 +103,9 @@ export interface OrganicParams {
 type U<T> = { value: T };
 export interface RigUniforms {
   uRigOn: U<number>;
-  uJP: U<THREE.Vector4[]>;
-  uJA: U<THREE.Vector4[]>;
-  uPull: U<THREE.Vector3>;
-  uBulge: U<THREE.Vector4>;
-  uBulgeAxis: U<THREE.Vector4>;
-  uShorten: U<number>;
+  uNodeBase: U<number>;
+  uFront: U<number>; // the skin hides a muscle that lies up to this far (in metres) in front of it
+  uNodeTex: U<THREE.Texture | null>;
 }
 
 export interface OrganicUniforms extends RigUniforms {
@@ -129,14 +115,17 @@ export interface OrganicUniforms extends RigUniforms {
   uOrgStretch: U<number>;
   uOrgFine: U<number>;
   uFiberDir: U<THREE.Vector3>;
-  uMicro: U<number>; // 0 none, 1 bone porosity, 2 muscle striation, 3 tendon/ligament fibres
+  uMicro: U<number>; // 0 none, 1 bone porosity, 2 muscle striation, 3 tendon/ligament fibres, 4 iris (uFiberDir is its centre), 5 fine vessels of the sclera and retina
   uMicroAmt: U<number>;
   uMicroBump: U<number>;
   uCutColor: U<THREE.Color>;
+  uOpen: U<number>; // 1: the back of a face is the inner side of a wall, not a cut
   uTint: U<THREE.Color>;
   uTintAmt: U<number>;
   uRim: U<THREE.Vector4>; // rim colour (linear) and strength
   uGlow: U<number>; // bloom amount of the rim, written to alpha
+  uGlass: U<number>; // above 0 for a faded structure: how much of it is left where it is looked at face on. Its outline stays, like that of glass
+  uWet: U<number>; // 1 for clear tissue: its highlights are not thinned out with it
   uAOOn: U<number>;
   uAOStr: U<number>; // baked AO on ambient light
   uAODir: U<number>; // baked AO on direct diffuse
@@ -146,6 +135,7 @@ export interface OrganicUniforms extends RigUniforms {
   uStretch: U<number>;
   uEosin: U<THREE.Color>;
   uViolet: U<THREE.Color>;
+  uFire: U<number>; // clock of the waves that run along a contracting muscle
   uRestModel: U<THREE.Matrix4>; // rest-pose world matrix of the mesh: noise and decals stay glued on
   uRestNormal: U<THREE.Matrix3>;
   uLmBits: U<number>; // which of the 32 landmark decals sit on this structure (bit mask)
@@ -155,42 +145,42 @@ export interface OrganicUniforms extends RigUniforms {
   uLmTime: U<number>;
 }
 
+/** Node motions of everything that moves, shared by all materials. */
+const emptyNodes = new THREE.DataTexture(new Float32Array(12), 3, 1, THREE.RGBAFormat, THREE.FloatType);
+emptyNodes.needsUpdate = true;
+export const NODE_TEX: U<THREE.Texture | null> = { value: emptyNodes };
+
 export function makeRigUniforms(): RigUniforms {
-  const v4 = () => [0, 1, 2, 3].map(() => new THREE.Vector4());
-  return {
-    uRigOn: { value: 0 },
-    uJP: { value: v4() },
-    uJA: { value: v4() },
-    uPull: { value: new THREE.Vector3() },
-    uBulge: { value: new THREE.Vector4(0, 0, 0, 1) },
-    uBulgeAxis: { value: new THREE.Vector4(0, 1, 0, 0) },
-    uShorten: { value: 0 },
-  };
+  return { uRigOn: { value: 0 }, uNodeBase: { value: 0 }, uFront: { value: 0 }, uNodeTex: NODE_TEX };
 }
 
 const VERT_RIG_FULL = /* glsl */ `#include <beginnormal_vertex>
-  vec3 rigRest = (modelMatrix * vec4(position, 1.0)).xyz;
-  vec3 rigWorld = rigRest;
+  vec3 rigWorld = (modelMatrix * vec4(position, 1.0)).xyz;
   vec3 rigNW = vec3(0.0, 1.0, 0.0);
+  float rigStrain = 0.0;
   if (uRigOn > 0.5) {
     rigNW = normalize((vec4(normalMatrix * objectNormal, 0.0) * viewMatrix).xyz);
-    rig_apply(rigWorld, rigNW);
+    rig_apply(rigWorld, rigNW, RIG_FIBRE, rigStrain);
   }`;
 const VERT_RIG_POS = /* glsl */ `#include <begin_vertex>
-  vec3 rigRest = (modelMatrix * vec4(position, 1.0)).xyz;
-  vec3 rigWorld = rigRest;
+  vec3 rigWorld = (modelMatrix * vec4(position, 1.0)).xyz;
   vec3 rigNW = vec3(0.0, 1.0, 0.0);
-  if (uRigOn > 0.5) rig_apply(rigWorld, rigNW);`;
+  float rigStrain = 0.0;
+  if (uRigOn > 0.5) rig_apply(rigWorld, rigNW, RIG_FIBRE, rigStrain);`;
 const VERT_PROJECT = /* glsl */ `vec4 mvPosition = uRigOn > 0.5 ? viewMatrix * vec4(rigWorld, 1.0) : modelViewMatrix * vec4(transformed, 1.0);
-  gl_Position = projectionMatrix * mvPosition;`;
+  gl_Position = projectionMatrix * mvPosition;
+  if (uFront > 0.0) {
+    vec4 nearer = projectionMatrix * vec4(mvPosition.xyz * (1.0 - uFront / max(length(mvPosition.xyz), 0.02)), 1.0);
+    gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+  }`;
 const VERT_WORLDPOS = /* glsl */ `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
   vec4 worldPosition = uRigOn > 0.5 ? vec4(rigWorld, 1.0) : modelMatrix * vec4(transformed, 1.0);
 #endif`;
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> };
 
-function patchRigVertex(shader: Shader, withNormal: boolean) {
-  let v = shader.vertexShader.replace('#include <common>', `#include <common>\n${RIG_GLSL}`);
+function patchRigVertex(shader: Shader, withNormal: boolean, fibre = 'vec3(0.0, 1.0, 0.0)') {
+  let v = shader.vertexShader.replace('#include <common>', `#include <common>\n#define RIG_FIBRE ${fibre}\n${RIG_GLSL}`);
   if (withNormal && v.includes('#include <beginnormal_vertex>')) {
     v = v
       .replace('#include <beginnormal_vertex>', VERT_RIG_FULL)
@@ -205,21 +195,22 @@ function patchRigVertex(shader: Shader, withNormal: boolean) {
 /** Patch the colour material. Call from material.onBeforeCompile. */
 export function patchOrganic(shader: Shader, u: OrganicUniforms) {
   Object.assign(shader.uniforms, u);
-  patchRigVertex(shader, true);
+  patchRigVertex(shader, true, 'uFiberDir');
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vOrgPos;\nvarying vec3 vOrgN;\nvarying float vAO;\nattribute float aoBake;\nuniform mat4 uRestModel;\nuniform mat3 uRestNormal;')
-    .replace('#include <fog_vertex>', '#include <fog_vertex>\n  vOrgPos = (uRestModel * vec4(position, 1.0)).xyz;\n  vOrgN = normalize(uRestNormal * objectNormal);\n  vAO = aoBake;');
+    .replace('#include <common>', '#include <common>\nuniform vec3 uFiberDir;\nvarying float vStrain;\nvarying vec3 vOrgPos;\nvarying vec3 vOrgN;\nvarying float vAO;\nattribute float aoBake;\nuniform mat4 uRestModel;\nuniform mat3 uRestNormal;')
+    .replace('#include <fog_vertex>', '#include <fog_vertex>\n  vOrgPos = (uRestModel * vec4(position, 1.0)).xyz;\n  vOrgN = normalize(uRestNormal * objectNormal);\n  vAO = aoBake;\n  vStrain = rigStrain;');
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <common>',
       `#include <common>
 varying vec3 vOrgPos;
 varying float vAO;
+varying float vStrain;
 uniform float uOrgScale; uniform float uOrgVar; uniform float uOrgBump; uniform float uOrgStretch; uniform float uOrgFine;
 uniform vec3 uFiberDir; uniform float uMicro; uniform float uMicroAmt; uniform float uMicroBump;
-uniform vec3 uCutColor; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow;
+uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow; uniform float uGlass; uniform float uWet;
 uniform float uAOOn; uniform float uAOStr; uniform float uAODir; uniform vec4 uSSS; uniform float uSSSWrap;
-uniform float uContract; uniform float uStretch; uniform vec3 uEosin; uniform vec3 uViolet;
+uniform float uContract; uniform float uStretch; uniform vec3 uEosin; uniform vec3 uViolet; uniform float uFire;
 varying vec3 vOrgN;
 uniform int uLmBits; uniform vec4 uLmPos[32]; uniform vec4 uLmCol[32]; uniform vec4 uLmNrm[32]; uniform float uLmTime;
 ${NOISE_GLSL}
@@ -249,11 +240,29 @@ float org_field(vec3 p, out float micro){
       float ridge = 1.0 - abs(org_snoise(qs * f * 0.42 + 11.0));
       micro = (fasc * 0.55 - pow(ridge, 7.0) * 0.9) * lod;
     }
-  } else {
+  } else if (uMicro < 3.5) {
     vec3 qs = p + d * along * (0.025 - 1.0);
     float f = 2400.0;
     float lod = 1.0 - smoothstep(0.3, 0.7, fp * f);
     if (lod > 0.0) micro = (org_snoise(qs * f) * 0.6 + org_snoise(qs * f * 2.3 + 5.0) * 0.25) * lod;
+  } else if (uMicro < 4.5) {
+    // the iris: fibres that run to the pupil, crypts, the ridge a third of the way out, the dark ring at the edge
+    vec2 e = p.xy - uFiberDir.xy;
+    float r = length(e) * 1000.0;
+    vec2 u = e / max(length(e), 1e-6);
+    float lod = 1.0 - smoothstep(0.12, 0.5, fp * 1000.0);
+    float fib = org_snoise(vec3(u * 11.0, r * 0.35)) * 0.45 + org_snoise(vec3(u * 27.0, r * 0.7 + 4.0)) * 0.4;
+    float crypt = smoothstep(0.3, 0.75, org_snoise(vec3(u * 4.0, r * 0.8 + 9.0)));
+    float ridge = exp(-pow((r - 3.1) * 1.9, 2.0));
+    micro = (fib - crypt * 0.45) * lod + ridge * 0.5 - smoothstep(4.7, 5.6, r) * 1.15;
+  } else {
+    float f = 330.0;
+    float lod = 1.0 - smoothstep(0.02, 0.09, fp * f);
+    if (lod > 0.0) {
+      vec3 bend = p + 0.0011 * vec3(org_snoise(p * 700.0), org_snoise(p * 700.0 + 5.0), 0.0);
+      float v = pow(1.0 - abs(org_snoise(bend * f)), 22.0) + 0.6 * pow(1.0 - abs(org_snoise(bend * f * 2.2 + 3.0)), 20.0);
+      micro = v * smoothstep(-0.1, 0.5, org_snoise(p * 210.0 + 1.7)) * lod;
+    }
   }
   return n;
 }`,
@@ -264,10 +273,17 @@ float org_field(vec3 p, out float micro){
   float orgMicro;
   float orgH = org_field(vOrgPos, orgMicro);
   diffuseColor.rgb *= 1.0 + uOrgVar * orgH + uMicroAmt * orgMicro;
+  if (uMicro > 4.5) diffuseColor.gb *= 1.0 - 0.38 * min(orgMicro, 1.0);
   // a structure carrying landmark decals keeps only a faint wash of the selection tint
   diffuseColor.rgb = mix(diffuseColor.rgb, uTint, uTintAmt * (uLmBits != 0 ? 0.3 : 1.0));
-  diffuseColor.rgb = mix(diffuseColor.rgb, uViolet * 0.55, uStretch * 0.5);
-  diffuseColor.rgb *= 1.0 + 0.12 * uContract;
+  // a working muscle warms up, most where its fibres shorten; one that gives way turns cool where it lengthens
+  float work = uContract * (0.66 + 0.34 * smoothstep(0.03, -0.2, vStrain));
+  float give = uStretch * (0.5 + 0.5 * smoothstep(0.0, 0.25, vStrain));
+  if (work + give > 0.0) {
+    float tex = max(0.25, 1.0 + uOrgVar * 1.25 * orgH + uMicroAmt * 1.6 * orgMicro);
+    diffuseColor.rgb = mix(diffuseColor.rgb, uEosin * tex, work * 0.72);
+    diffuseColor.rgb = mix(diffuseColor.rgb, uViolet * tex, give * 0.62);
+  }
   // landmark area decals: soft fill plus a thin bright ring, only on the bone the landmark sits on
   vec3 lmEmit = vec3(0.0);
   float lmGlow = 0.0;
@@ -310,10 +326,15 @@ float org_field(vec3 p, out float micro){
     totalEmissiveRadiance += uRim.rgb * ((uLmBits != 0 ? 0.0 : 0.05) + rimFres * 1.25) * uRim.w;
     ragaGlow = uGlow * rimFres * 0.7;
   }
+  if (uGlass > 0.0) diffuseColor.a = mix(diffuseColor.a * uGlass, min(0.9, diffuseColor.a * 4.0), rimFres);
   totalEmissiveRadiance += lmEmit;
   ragaGlow = max(ragaGlow, lmGlow);
-  if (uContract > 0.0) totalEmissiveRadiance += uEosin * (0.05 + 0.55 * rimFres) * uContract;
-  if (uStretch > 0.0) totalEmissiveRadiance += uViolet * (0.02 + 0.3 * rimFres) * uStretch;`,
+  if (work > 0.0) {
+    // faint waves that run along the fibres while the muscle fires
+    float run = dot(vOrgPos, normalize(uFiberDir + vec3(1e-6))) * 75.0 - uFire * 5.0 + orgH * 1.6;
+    totalEmissiveRadiance += uEosin * work * (0.06 + 0.55 * rimFres + 0.16 * pow(0.5 + 0.5 * sin(run), 6.0));
+  }
+  if (give > 0.0) totalEmissiveRadiance += uViolet * give * (0.02 + 0.35 * rimFres);`,
     )
     .replace(
       '#include <lights_fragment_end>',
@@ -351,12 +372,25 @@ float org_field(vec3 p, out float micro){
   }`,
     )
     .replace(
+      '#include <opaque_fragment>',
+      `if (uWet > 0.5) {
+    vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
+    float a = clamp(diffuseColor.a + max(shine.r, max(shine.g, shine.b)), 0.001, 1.0);
+    outgoingLight = ((outgoingLight - shine) * diffuseColor.a + shine) / a;
+    diffuseColor.a = a;
+  }
+  #include <opaque_fragment>`,
+    )
+    .replace(
       '#include <dithering_fragment>',
       `#include <dithering_fragment>
 #ifdef OPAQUE
   gl_FragColor.a = 1.0 + ragaGlow;
 #endif
-  if (!gl_FrontFacing) { gl_FragColor.rgb = uCutColor; gl_FragColor.a = max(min(gl_FragColor.a, 1.0), 0.92); }`,
+  if (!gl_FrontFacing) {
+    if (uOpen > 0.5) gl_FragColor.rgb *= 0.72;
+    else { gl_FragColor.rgb = uCutColor; gl_FragColor.a = max(min(gl_FragColor.a, 1.0), 0.92); }
+  }`,
     );
 }
 
@@ -367,7 +401,7 @@ export function makeGBufferMaterial(rig: RigUniforms): THREE.MeshNormalMaterial 
     Object.assign(shader.uniforms, rig);
     patchRigVertex(shader as unknown as Shader, true);
   };
-  m.customProgramCacheKey = () => 'raga-gbuf-v1';
+  m.customProgramCacheKey = () => 'raga-gbuf-v3';
   return m;
 }
 
@@ -378,6 +412,6 @@ export function makeRigDepthMaterial(rig: RigUniforms): THREE.MeshDepthMaterial 
     Object.assign(shader.uniforms, rig);
     patchRigVertex(shader as unknown as Shader, false);
   };
-  m.customProgramCacheKey = () => 'raga-depth-v1';
+  m.customProgramCacheKey = () => 'raga-depth-v3';
   return m;
 }

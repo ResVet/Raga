@@ -1,5 +1,13 @@
 import type { AttachmentRec, ClinicalCase, ContentEntry, Definition, GroupRec, LandmarkRec, StructureRec } from './types';
+import { JOINT_SITES } from './joints';
+import { CLASSES, PLACES } from './places';
 import { editDistance, norm, slug } from './text';
+
+/** What is lit up for an entry: the thing itself, examples of it, or, if the model has no shape for it, the place where it lies. */
+export interface Showing {
+  ids: string[];
+  as: 'self' | 'examples' | 'place' | 'none';
+}
 
 export interface SearchItem {
   type: 'structure' | 'group' | 'landmark' | 'concept';
@@ -17,6 +25,12 @@ const json = async <T,>(url: string): Promise<T> => {
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.json() as Promise<T>;
 };
+
+// paired bones that the texts name in the plural
+const PLURALS = [
+  ['Ossa palatina', 'Os palatinum'], ['Ossa parietalia', 'Os parietale'], ['Ossa temporalia', 'Os temporale'], ['Ossa lacrimalia', 'Os lacrimale'],
+  ['Ossa zygomatica', 'Os zygomaticum'], ['Ossa nasalia', 'Os nasale'], ['Conchae nasales inferiores', 'Concha nasalis inferior'], ['Maxillae', 'Maxilla'],
+];
 
 export class DB {
   base: string;
@@ -39,6 +53,7 @@ export class DB {
   private i18n: Record<string, Record<string, string>> | null = null;
   private parents = new Map<string, string | null>();
   private parts: Map<string, StructureRec[]> | null = null;
+  private names: Map<string, string> | null = null;
 
   constructor(base: string) {
     this.base = base;
@@ -87,7 +102,7 @@ export class DB {
     }
     this.attachments = atts;
     for (const a of atts) {
-      push(this.attByMuscle, a.m, a);
+      for (const m of new Set([a.m, ...(a.with ?? [])])) push(this.attByMuscle, m, a);
       if (a.bone) push(this.attByBone, a.bone, a);
     }
     for (const c of content) this.content.set(c.key, c);
@@ -155,9 +170,71 @@ export class DB {
   idsForKey(key: string): string[] {
     const direct = this.byKey.get(key);
     if (direct?.length) return direct.map((s) => s.id);
-    const g = this.groupByKey.get(key);
-    if (g) return this.groupMembers.get(g) ?? [];
-    return [];
+    const members = (this.groupMembers.get(this.groupByKey.get(key) ?? '') ?? []).filter((id) => this.byId.get(id)?.pack !== 'attachments');
+    if (members.length) return members;
+    return (JOINT_SITES[key]?.bones ?? []).flatMap((b) => this.byKey.get(b)?.map((s) => s.id) ?? []);
+  }
+
+  /** The meshes to light up when an entry is opened. Never empty for an entry of content.json; the tests see to that. */
+  showing(key: string): Showing {
+    const own = this.idsForKey(key);
+    if (own.length) return { ids: own, as: 'self' };
+    // a muscle that the model has as separate heads
+    const parts = this.partsOf(key).map((s) => s.id);
+    if (parts.length) return { ids: parts, as: 'self' };
+    const kind = CLASSES[key];
+    if (kind) return { ids: this.structures.filter((s) => s.pack === 'skeleton' && kind.test(s.k)).map((s) => s.id), as: 'self' };
+    const all = (keys: string[]) => [...new Set(keys.flatMap((k) => (k === key ? [] : this.idsForKey(k))))];
+    const place = PLACES.get(key);
+    if (place) return { ids: all(place.keys), as: place.self ? 'self' : 'place' };
+    const f = this.content.get(key)?.facts ?? {};
+    const named = (v: unknown) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []).map((n) => (this.content.has(n) || this.byKey.has(n) || this.groupByKey.has(n) ? n : this.keyOf(n))).filter((k): k is string => !!k);
+    const examples = all(named(f.examples));
+    if (examples.length) return { ids: examples, as: 'examples' };
+    // the bone of a landmark, the joint of a ligament, the vessel or nerve that a branch leaves
+    for (const v of [f.bone, f.joint, f.from, f.continues]) {
+      const ids = all(named(v));
+      if (ids.length) return { ids, as: 'place' };
+    }
+    const group = [...this.groups].find(([, g]) => g.la && norm(cleanLatin(g.la)) === norm(this.latin(key)));
+    const ids = group ? all([group[1].k]) : [];
+    return { ids, as: ids.length ? 'self' : 'none' };
+  }
+
+  /** For a small joint shown by its long bones: the landmark on the joint surface, on the side that is asked for. */
+  siteOf(key: string, side: 'l' | 'r' = 'r'): LandmarkRec | undefined {
+    const at = JOINT_SITES[key]?.at;
+    return at ? this.lmByKey.get(at)?.find((l) => l.side === side) : undefined;
+  }
+
+  /** The painted areas of a muscle, given by all its keys (the whole and its heads). */
+  attachmentsOf(keys: Iterable<string>, side: 'l' | 'r', kind?: AttachmentRec['kind']): AttachmentRec[] {
+    const out = new Set<AttachmentRec>();
+    for (const k of keys) for (const a of this.attByMuscle.get(k) ?? []) if (a.side === side && (!kind || a.kind === kind)) out.add(a);
+    return [...out];
+  }
+
+  /** Whose area it is; a shared one names all its muscles. */
+  attachmentName(a: AttachmentRec): string {
+    const known = this.content.has(a.m) || this.byKey.has(a.m) || this.groupByKey.has(a.m);
+    return known || !a.with ? this.latin(a.m) : [...new Set(a.with.map((m) => this.latin(m)))].join(', ');
+  }
+
+  /** The entry with exactly this Latin name, for links from one entry to another. */
+  keyOf(name: string): string | undefined {
+    if (!this.names) {
+      const m = new Map<string, string>();
+      const add = (s: string, key: string) => {
+        const n = norm(s);
+        if (n && !m.has(n)) m.set(n, key);
+      };
+      // the search lists structures first, then groups, landmarks and what is only written about
+      for (const it of this.search) add(it.la, it.key);
+      for (const it of this.search) for (const a of it.alt) add(a, it.key);
+      for (const [many, one] of PLURALS) if (m.has(norm(one))) add(many, m.get(norm(one))!);
+      this.names = m;
+    }
+    return this.names.get(norm(name).replace(/ contralateral(e|is)$/, ''));
   }
 
   /** Accepted Latin answers for a concept key (and its parent, when asked about a part). */
@@ -229,8 +306,11 @@ export class DB {
       mk('group', g.k, members, 'group');
     }
     for (const [k, list] of this.lmByKey) mk('landmark', k, [...new Set(list.map((l) => l.on))], 'landmark');
-    for (const [k, c] of this.content) if (!this.byKey.has(k) && !this.lmByKey.has(k) && !this.groupByKey.has(k)) mk('concept', k, [], c.kind);
+    // what is only written about, and joints that stand for the bones that meet there
+    for (const [k, c] of this.content) if (!seen.has('group:' + k) && !this.byKey.has(k) && !this.lmByKey.has(k)) mk('concept', k, [], c.kind);
     this.search = items;
+    // now that every name can be looked up
+    for (const it of items) if (it.type === 'concept') it.ids = this.showing(it.key).ids;
   }
 
   find(query: string, limit = 24): SearchItem[] {

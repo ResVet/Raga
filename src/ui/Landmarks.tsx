@@ -28,20 +28,6 @@ export function KindSwatch({ kind }: { kind: LmKind }) {
   );
 }
 
-export function LandmarkLegend({ kinds }: { kinds?: LmKind[] }) {
-  const { t } = useApp();
-  return (
-    <ul className="key" aria-label={t.lmLegend}>
-      {(kinds ?? LM_KINDS).map((k) => (
-        <li key={k}>
-          <KindSwatch kind={k} />
-          {t[KIND_LABEL[k]]}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** A bone's landmarks, grouped by kind. Hovering highlights the area (and flies there after a short
  *  pause); choosing one selects it. */
 export function LandmarkGroups({ items, activeKey, onHover, onPick }: { items: LandmarkRec[]; activeKey: string | null; onHover: (lm: LandmarkRec | null, fly: boolean) => void; onPick: (lm: LandmarkRec) => void }) {
@@ -69,7 +55,6 @@ export function LandmarkGroups({ items, activeKey, onHover, onPick }: { items: L
   return (
     <section className="lm-groups" aria-label={t.landmarks}>
       <h3>{t.landmarks}</h3>
-      <LandmarkLegend kinds={groups.map((g) => g.kind).filter((k) => k !== 'other')} />
       {groups.map((g) => (
         <div className="lm-group" key={g.kind}>
           <p className="lm-kind">

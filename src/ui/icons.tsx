@@ -23,6 +23,9 @@ export const IconSliders = (p: IP) => (
     <circle cx="15" cy="16" r="1.9" {...P} />
   </S>
 );
+export const IconBack = (p: IP) => (
+  <S {...p}><path d="M14 7l-5 5 5 5" {...P} /></S>
+);
 export const IconChevron = (p: IP) => (
   <S {...p}><path d="M7 10l5 5 5-5" {...P} /></S>
 );
@@ -99,6 +102,11 @@ export const IconCamera = (p: IP) => (
   <S {...p}>
     <path d="M4 8.5h3.2l1.6-2.5h6.4l1.6 2.5H20v10H4z" {...P} />
     <circle cx="12" cy="13.2" r="3.3" {...P} />
+  </S>
+);
+export const IconShare = (p: IP) => (
+  <S {...p}>
+    <path d="M10 14.2 14.4 9.8M8.6 11.2 6.4 13.4a3 3 0 0 0 4.2 4.2l2.2-2.2M15.4 12.8l2.2-2.2a3 3 0 0 0-4.2-4.2l-2.2 2.2" {...P} />
   </S>
 );
 export const IconFigure = (p: IP) => (

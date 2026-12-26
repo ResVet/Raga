@@ -9,7 +9,7 @@ import { makeTissueMaterial, kindOf, KINDS, FUNCTION_COLORS, gbufferFor, makeRig
 import { landmarkKind, landmarkRadius, LANDMARK_COLORS } from './landmarks';
 export { landmarkKind, landmarkRadius, LANDMARK_COLORS, LANDMARK_KINDS, LANDMARK_KIND_LABELS, type LandmarkKind } from './landmarks';
 import type { RigUniforms } from './organic';
-import { layerOf, type LayerId } from './layers';
+import { alongOf, layerOf, type LayerId } from './layers';
 import { PostChain } from './post';
 import { makeMicrographTexture, makeBackdropMesh, coverRect } from './backdrop';
 import { Motion, clipsForKey, jointClips } from './motion';
@@ -28,7 +28,7 @@ THREE.Mesh.prototype.raycast = function (this: THREE.Mesh, raycaster: THREE.Rayc
 };
 
 export type Quality = 'ultra' | 'high' | 'lite';
-export type Tint = 'none' | 'hover' | 'select' | 'target' | 'right' | 'wrong' | 'related';
+export type Tint = 'none' | 'hover' | 'select' | 'target' | 'right' | 'wrong' | 'related' | 'outline';
 export type ColorMode = 'real' | 'function';
 export type ClipAxis = 'sagittal' | 'coronal' | 'transverse';
 export interface Effects {
@@ -53,6 +53,7 @@ const TINTS: Record<Exclude<Tint, 'none'>, { color: string; amt: number; rim: nu
   right: { color: '#6ff0c4', amt: 0.16, rim: 1.1, glow: 0.9 },
   wrong: { color: '#ff8a3d', amt: 0.16, rim: 1.1, glow: 0.9 },
   related: { color: '#7b6cff', amt: 0.1, rim: 1.0, glow: 0.7 },
+  outline: { color: '#ff5d8f', amt: 0.3, rim: 0.8, glow: 0 }, // a selected muscle that must not hide what is under it
 };
 const PIN = '#ff5d8f';
 
@@ -62,6 +63,8 @@ export interface SObj {
   meshes: THREE.Mesh[];
   mats: TissueMaterial[];
   layer: LayerId | 'attachments';
+  /** more layers that it is shown with */
+  along?: LayerId[];
   box: THREE.Box3; // world, unexploded
   center: THREE.Vector3;
   radius: number;
@@ -128,6 +131,7 @@ export class Engine {
   private isolate: Set<string> | null = null;
   private side: 'both' | 'l' | 'r' = 'both';
   private xray = false;
+  private glass = 0.1;
   private focusSet: Set<string> | null = null;
   private attachmentsShown = new Set<string>();
   private colorMode: ColorMode = 'real';
@@ -175,6 +179,8 @@ export class Engine {
 
   // markers
   private lmMesh: THREE.InstancedMesh | null = null;
+  /** where the camera stood when the beads were last sized */
+  private lmEye = new THREE.Vector3(1e9, 0, 0);
   private lmList: LandmarkRec[] = [];
   private lmHighlight: string | null = null;
   private pin: THREE.Group | null = null;
@@ -286,7 +292,10 @@ export class Engine {
 
     this.motion = new Motion({
       objects: this.objects,
+      base: opts.base,
       attachBoneMap: () => this.attachBone,
+      visibleShare: (ids, dir, solid, samples) => this.visibleShare(ids, dir, solid, samples),
+      covers: (ids, dir, samples) => this.covers(ids, dir, samples),
       invalidate: () => this.invalidate(),
       setMotionActive: (on) => this.setMotionActive(on),
       onPose: () => {
@@ -479,11 +488,12 @@ export class Engine {
         const srcName = rec.mats.length === 1 ? rec.mats[0] : glbName && rec.mats.includes(glbName) ? glbName : rec.mats[Math.min(mi, rec.mats.length - 1)] || glbName || 'organ';
         (mesh.material as THREE.Material).dispose();
         const kind = kindOf(srcName);
-        const m = makeTissueMaterial(kind, { lite, ao: !!ao, rig });
+        const m = makeTissueMaterial(kind, { lite, ao: !!ao, rig, open: rec.open });
         if (KINDS[kind].fiber) {
           if (!fiberAxis) fiberAxis = principalAxis(mesh);
           m.userData.org.uFiberDir.value.copy(fiberAxis);
         }
+        if (kind === 'iris') g.boundingBox!.getCenter(m.userData.org.uFiberDir.value).applyMatrix4(mesh.matrixWorld);
         m.userData.org.uRestModel.value.copy(mesh.matrixWorld);
         m.userData.org.uRestNormal.value.getNormalMatrix(mesh.matrixWorld);
         mesh.material = m;
@@ -501,6 +511,7 @@ export class Engine {
         meshes,
         mats,
         layer: layerOf(rec),
+        along: alongOf(rec),
         box,
         center: sphere.center.clone(),
         radius: sphere.radius,
@@ -510,6 +521,7 @@ export class Engine {
         restMatrix: node.matrix.clone(),
       };
       this.objects.set(rec.id, obj);
+      if (rec.on) this.attachBone.set(rec.id, rec.on);
     }
   }
 
@@ -543,9 +555,10 @@ export class Engine {
     this.applyAll();
   }
 
-  /** X-ray: everything outside `focus` becomes a faint ghost. */
-  setXray(on: boolean, focus?: Iterable<string> | null) {
+  /** X-ray: everything outside `focus` becomes glass, `body` of it. Few structures can be thicker glass than a whole body. */
+  setXray(on: boolean, focus?: Iterable<string> | null, body = 0.1) {
     this.xray = on;
+    this.glass = body;
     this.focusSet = focus ? new Set(focus) : null;
     this.applyAll();
   }
@@ -578,7 +591,6 @@ export class Engine {
     return this.regionBoxes.some((b) => b.containsPoint(o.center));
   }
 
-  /** Panels covering the left/right edge of the canvas (CSS px); framing centres on the free area. */
   /** Space the panels take on each side of the view, in CSS pixels. The specimen is centred in what is left. */
   setInsets(left: number, right: number, bottom = 0, top = 0) {
     const cur = this.insets;
@@ -633,7 +645,7 @@ export class Engine {
 
   private visibleFor(o: SObj) {
     if (o.layer === 'attachments') return this.attachmentsShown.has(o.rec.id);
-    if (!(this.layerOn.get(o.layer) ?? false)) return false;
+    if (!this.layerOn.get(o.layer) && !o.along?.some((l) => this.layerOn.get(l))) return false;
     if (this.hidden.has(o.rec.id)) return false;
     if (this.side !== 'both' && o.rec.side && o.rec.side !== this.side) return false;
     if (this.isolate && !this.isolate.has(o.rec.id)) return false;
@@ -646,10 +658,14 @@ export class Engine {
       this.pendingApply = true;
       return;
     }
+    let changed = false;
     for (const o of this.objects.values()) {
-      o.root.visible = this.visibleFor(o);
+      const v = this.visibleFor(o);
+      changed ||= v !== o.root.visible;
+      o.root.visible = v;
       this.applyLook(o);
     }
+    if (changed && this.motion.busy) this.motion.packLoaded();
     this.pickablesDirty = true;
     this.visVersion++;
     this.updateExplodeTargets();
@@ -658,15 +674,19 @@ export class Engine {
   }
 
   private applyLook(o: SObj) {
-    const layerOp = o.layer === 'attachments' ? 1 : this.layerOpacity.get(o.layer) ?? 1;
+    let layerOp = o.layer === 'attachments' ? 1 : this.layerOpacity.get(o.layer) ?? 1;
+    const along = o.along?.filter((l) => this.layerOn.get(l));
+    if (along?.length) layerOp = Math.max(this.layerOn.get(o.layer) ? layerOp : 0, ...along.map((l) => this.layerOpacity.get(l) ?? 1));
     const ghost = this.xray && this.focusSet !== null && !this.focusSet.has(o.rec.id) && o.layer !== 'attachments';
     const tint = o.tint === 'none' ? null : TINTS[o.tint];
     const clipping = this.clip !== null;
     o.mats.forEach((m, i) => {
       const ud = m.userData;
       let op = ud.baseOpacity * layerOp;
-      if (ghost) op = Math.min(op, 0.1);
-      if (tint && op < 0.5) op = Math.max(op, 0.75);
+      // the wide tendons of the belly wall would still veil the rectus abdominis
+      if (ghost) op = Math.min(op, ud.kind === 'tendon' && this.glass > 0.1 ? 0.1 : this.glass);
+      if (o.tint === 'outline') op = Math.min(op, 0.14);
+      else if (tint && op < 0.5) op = Math.max(op, 0.75);
       const transparent = op < 0.995;
       if (m.transparent !== transparent) {
         m.transparent = transparent;
@@ -674,8 +694,13 @@ export class Engine {
       }
       m.opacity = op;
       m.depthWrite = !transparent || op > 0.7;
+      if (ud.kind === 'pupil') m.visible = !clipping; // cut open, the eye shows that the pupil is a hole
+      // the skin only goes along with a movement and does not know how far a muscle swells under it, so it is drawn
+      // further to the front then. Less so on the face, where the skin of the nose would cover the eye before it
+      const front = KINDS[ud.kind].front;
+      if (front) o.rig.uFront.value = front + (this.motionActive ? 0.004 + 0.012 * THREE.MathUtils.clamp((1.52 - o.center.y) / 0.22, 0, 1) : 0);
       o.meshes[i].castShadow = !transparent;
-      const side = clipping && !transparent ? THREE.DoubleSide : ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
+      const side = (clipping && !transparent) || o.rec.open || ud.kind === 'origin' || ud.kind === 'insertion' ? THREE.DoubleSide : THREE.FrontSide;
       if (m.side !== side) {
         m.side = side;
         m.needsUpdate = true;
@@ -684,10 +709,13 @@ export class Engine {
       if (this.colorMode === 'function' && ud.kind === 'muscle' && o.rec.fn && FUNCTION_COLORS[o.rec.fn]) m.color.set(FUNCTION_COLORS[o.rec.fn]);
       else m.color.copy(ud.baseColor);
       const org = ud.org;
+      org.uGlass.value = transparent && (ghost || o.tint === 'outline') ? (op > 0.2 ? 0.85 : 0.4) : 0;
       if (tint) {
         org.uTint.value.set(tint.color);
         // selected bones keep the eosin rim but only a faint fill, so landmark decals stay readable
-        org.uTintAmt.value = o.rec.pack === 'skeleton' && (o.tint === 'select' || o.tint === 'target') ? 0.035 : tint.amt;
+        // and a thin vessel or nerve has no surface to speak of: it takes on the colour itself
+        const thin = o.layer === 'arteries' || o.layer === 'veins' || o.layer === 'nerves';
+        org.uTintAmt.value = o.rec.pack === 'skeleton' && (o.tint === 'select' || o.tint === 'target') ? 0.035 : thin && o.tint !== 'hover' ? 0.72 : tint.amt;
         const c = new THREE.Color(tint.color);
         org.uRim.value.set(c.r, c.g, c.b, tint.rim);
         org.uGlow.value = tint.glow;
@@ -733,6 +761,7 @@ export class Engine {
     } else {
       this.setExplode(want);
     }
+    for (const o of this.objects.values()) if (o.layer === 'skin') this.applyLook(o);
   }
 
   private updateExplodeTargets() {
@@ -762,6 +791,7 @@ export class Engine {
           d.copy(src.center).sub(this.explodePivot);
         }
         o.root.position.copy(o.basePos).addScaledVector(d, f * 1.15);
+        if (o.rec.pull) o.root.position.z += o.rec.pull * f;
       }
       o.root.updateMatrixWorld(true);
     }
@@ -819,8 +849,7 @@ export class Engine {
     for (const id of ids) {
       const o = this.objects.get(id);
       if (!o) continue;
-      const b = o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos));
-      box.union(b);
+      box.union(this.boxNow(o));
     }
     if (box.isEmpty()) return;
     this.frameBox(box, opts);
@@ -828,8 +857,13 @@ export class Engine {
 
   frameVisible(opts: { dir?: THREE.Vector3; instant?: boolean } = {}) {
     const box = new THREE.Box3();
-    for (const o of this.objects.values()) if (o.root.visible && o.layer !== 'attachments') box.union(o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos)));
+    for (const o of this.objects.values()) if (o.root.visible && o.layer !== 'attachments') box.union(this.boxNow(o));
     if (!box.isEmpty()) this.frameBox(box, opts);
+  }
+
+  /** Box around a structure where it is drawn at present: spread apart, or moved by a joint. */
+  private boxNow(o: SObj): THREE.Box3 {
+    return this.motion.boxNow(o) ?? o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos));
   }
 
   frameBox(box: THREE.Box3, opts: { dir?: THREE.Vector3; pad?: number; instant?: boolean } = {}) {
@@ -839,10 +873,23 @@ export class Engine {
     const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * (freeH / Math.max(1, this.container.clientHeight)));
     const freeW = Math.max(120, this.container.clientWidth - this.insets.left - this.insets.right);
     const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * (freeW / Math.max(1, this.container.clientHeight)));
-    const fov = Math.min(vfov, hfov);
-    const dist = r / Math.sin(fov / 2);
+    let dist = r / Math.sin(Math.min(vfov, hfov) / 2);
     const dir = (opts.dir ?? this.camera.position.clone().sub(this.controls.target)).clone().normalize();
     if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    if (freeH > freeW * 1.15) {
+      // A sphere wastes most of a portrait screen on a tall specimen. There the corners of the box are fitted instead.
+      const right = new THREE.Vector3(0, 1, 0).cross(dir);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      right.normalize();
+      const up = dir.clone().cross(right);
+      const m = 1.04 * (opts.pad ?? 1.08), v = new THREE.Vector3();
+      let near = 0.02 / Math.sin(hfov / 2);
+      for (let q = 0; q < 8; q++) {
+        v.set(q & 1 ? box.min.x : box.max.x, q & 2 ? box.min.y : box.max.y, q & 4 ? box.min.z : box.max.z).sub(sphere.center);
+        near = Math.max(near, v.dot(dir) + (m * Math.abs(v.dot(right))) / Math.tan(hfov / 2), v.dot(dir) + (m * Math.abs(v.dot(up))) / Math.tan(vfov / 2));
+      }
+      dist = Math.min(dist, near);
+    }
     this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center.clone(), opts.instant);
   }
 
@@ -878,6 +925,25 @@ export class Engine {
     const hit = this.raycaster.intersectObjects(cover, false).length > 0;
     this.raycaster.far = Infinity;
     return hit;
+  }
+
+  /**
+   * The side from which most of a structure can be seen past everything else that is shown, or undefined when the
+   * present one is about as good: turning the body costs orientation, so it has to be worth it.
+   */
+  bestSide(ids: Iterable<string>): THREE.Vector3 | undefined {
+    const list = [...ids], box = new THREE.Box3();
+    for (const id of list) { const o = this.objects.get(id); if (o) box.union(o.box); }
+    if (this.motion.busy || box.isEmpty()) return undefined;
+    const now = this.camera.position.clone().sub(this.controls.target).normalize();
+    const current = this.visibleShare(list, now), side = box.min.x + box.max.x > 0.02 ? 1 : -1;
+    const views: [number, number, number, number][] = [[0, 0.08, 1, 1], [0, 0.08, -1, 1], [side, 0.08, 0.05, 0.95], [0.7 * side, 0.12, 0.7, 0.95], [0.7 * side, 0.12, -0.7, 0.95], [-side, 0.08, 0.05, 0.75], [0, 0.95, 0.3, 0.7], [0, -0.95, 0.3, 0.6]];
+    let best: THREE.Vector3 | undefined, most = Math.max(0.02, current * 1.4);
+    for (const [x, y, z, weight] of views) {
+      const dir = new THREE.Vector3(x, y, z).normalize(), v = this.visibleShare(list, dir) * weight;
+      if (v > most) { most = v; best = dir; }
+    }
+    return best;
   }
 
   view(name: 'anterior' | 'posterior' | 'left' | 'right' | 'superior' | 'inferior') {
@@ -937,13 +1003,18 @@ export class Engine {
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
     const nv = new THREE.Vector3();
+    // the beads keep their size on the screen: close up they would cover what they point at
+    const eye = this.camera.position, px = (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / Math.max(1, this.container.clientHeight);
+    const touch = window.matchMedia?.('(pointer: coarse)').matches ? 1.35 : 1;
+    this.lmEye.copy(eye);
     this.lmList.forEach((l, i) => {
       const bm = this.motion.boneMatrix(l.on);
       nv.set(l.n[0], l.n[1], l.n[2]);
       if (bm) nv.transformDirection(bm);
       const hi = l.k === this.lmHighlight;
-      const p = this.worldPointOn(l.on, new THREE.Vector3(...l.p)).addScaledVector(nv, 0.0012);
-      const s = hi ? 1.5 : 1;
+      const p = this.worldPointOn(l.on, new THREE.Vector3(...l.p));
+      const r = THREE.MathUtils.clamp((hi ? 8 : 6) * touch * px * p.distanceTo(eye), 0.0004, hi ? 0.0032 : 0.0024), s = r / 0.0021;
+      p.addScaledVector(nv, Math.min(0.0012, r * 0.6));
       m.makeScale(s, s, s).setPosition(p);
       this.lmMesh!.setMatrixAt(i, m);
       this.lmMesh!.setColorAt(i, c.set(LANDMARK_COLORS[landmarkKind(`${l.en} ${l.la ?? ''}`)]));
@@ -998,7 +1069,7 @@ export class Engine {
       const kind = landmarkKind(`${l.en} ${l.la ?? ''}`);
       const hi = l.k === this.areaHi;
       if (hi) this.areaHiShown = true;
-      LM.pos.value[i].set(l.p[0], l.p[1], l.p[2], landmarkRadius(kind, o.radius) * (hi ? 1.1 : this.areaHi ? 0.7 : 0.85));
+      LM.pos.value[i].set(l.p[0], l.p[1], l.p[2], l.r ?? landmarkRadius(kind, o.radius) * (hi ? 1.1 : this.areaHi ? 0.7 : 0.85));
       col.set(LANDMARK_COLORS[kind]);
       LM.col.value[i].set(col.r, col.g, col.b, hi ? 1 : 0);
       const n = pv.set(l.n[0], l.n[1], l.n[2]);
@@ -1071,7 +1142,8 @@ export class Engine {
         this.raycaster.far = Math.min(this.raycaster.far, dist - 0.004);
         if (this.raycaster.far > this.raycaster.near) {
           (this.raycaster as any).firstHitOnly = !this.clip;
-          const hits = this.raycaster.intersectObjects(this.getPickables(), false);
+          // bent muscles are not where their mesh is and are left out
+          const hits = this.raycaster.intersectObjects(this.motion.busy ? this.getPickables().filter((m) => !this.softMesh(m)) : this.getPickables(), false);
           out.occluded = hits.some((h) => this.keptByCut(h.point) && !this.isGhostMesh(h.object));
         }
       }
@@ -1124,14 +1196,39 @@ export class Engine {
    */
   visibleShare(ids: Iterable<string>, dir: THREE.Vector3, solid?: (id: string) => boolean, samples = 30): number {
     const target = new Set(ids);
+    const pts = this.pointsOn(target, samples);
+    if (!pts.length) return 0;
+    const open = this.inTheOpen(target, dir, solid);
+    return pts.filter(open).length / pts.length;
+  }
+
+  /** For points spread over some structures: the visible structures that stand in front of each, seen from `dir`. */
+  covers(ids: Iterable<string>, dir: THREE.Vector3, samples = 60): string[][] {
+    const target = new Set(ids);
+    const d = dir.clone().normalize();
+    const back = d.clone().negate();
+    const reach = 4;
+    const others = this.getPickables().filter((m) => !target.has(m.userData.sid as string));
+    return this.pointsOn(target, samples).map((p) => {
+      (this.raycaster as any).firstHitOnly = true;
+      this.raycaster.near = 0;
+      this.raycaster.far = reach - 0.003;
+      this.raycaster.set(this._v.copy(p).addScaledVector(d, reach), back);
+      const hits = new Set(this.raycaster.intersectObjects(others, false).map((h) => h.object.userData.sid as string));
+      this.raycaster.far = Infinity;
+      return [...hits];
+    });
+  }
+
+  /** Points on the surfaces of the visible ones among some structures. */
+  private pointsOn(ids: Set<string>, samples: number): THREE.Vector3[] {
     const meshes: THREE.Mesh[] = [];
-    for (const id of target) {
+    for (const id of ids) {
       const o = this.objects.get(id);
       if (o && o.root.visible) meshes.push(...o.meshes);
     }
-    if (!meshes.length) return 0;
     const pts: THREE.Vector3[] = [];
-    const per = Math.max(2, Math.ceil(samples / meshes.length));
+    const per = Math.max(2, Math.ceil(samples / Math.max(1, meshes.length)));
     for (const m of meshes) {
       const pos = (m.geometry as THREE.BufferGeometry).getAttribute('position');
       if (!pos) continue;
@@ -1139,29 +1236,112 @@ export class Engine {
       const step = Math.max(1, Math.floor(pos.count / per));
       for (let i = step >> 1; i < pos.count && pts.length < samples * 2; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
     }
-    if (!pts.length) return 0;
+    return pts;
+  }
+
+  /** A test for points on some structures: is nothing in front of them, seen from `dir`? */
+  private inTheOpen(target: Set<string>, dir: THREE.Vector3, solid?: (id: string) => boolean): (p: THREE.Vector3) => boolean {
     const d = dir.clone().normalize();
     const back = d.clone().negate();
     const reach = 4;
+    // most things lie a little deep in what they touch; the coats of the eye are thinner than that
+    const slack = [...target].every((id) => this.objects.get(id)?.rec.pack === 'senses') ? 0.0002 : 0.003;
     const cover = this.getPickables().filter((m) => {
       const sid = m.userData.sid as string;
       return !target.has(sid) && (!solid || solid(sid));
     });
-    let seen = 0;
-    (this.raycaster as any).firstHitOnly = true;
-    this.raycaster.near = 0;
-    this.raycaster.far = reach - 0.003;
-    for (const p of pts) {
+    return (p) => {
+      (this.raycaster as any).firstHitOnly = true;
+      this.raycaster.near = 0;
+      this.raycaster.far = reach - slack;
       this.raycaster.set(this._v.copy(p).addScaledVector(d, reach), back);
-      if (!this.raycaster.intersectObjects(cover, false).length) seen++;
+      const free = !this.raycaster.intersectObjects(cover, false).length;
+      this.raycaster.far = Infinity;
+      return free;
+    };
+  }
+
+  /**
+   * Where to look from to see the face of thin areas, such as the ones painted on the bones: about the way they
+   * look, turned and tilted until no bone is in front, yet as upright as can be, since a limb is known best from
+   * the front, the back or the side.
+   */
+  faceOn(ids: Iterable<string>, solid?: (id: string) => boolean): THREE.Vector3 | null {
+    const target = new Set(ids);
+    const spots: { p: THREE.Vector3; n: THREE.Vector3; size: number }[] = [];
+    const ofKind = new Map<string, typeof spots>();
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (const id of target)
+      for (const mesh of this.objects.get(id)?.meshes ?? []) {
+        const pos = mesh.geometry.getAttribute('position');
+        const index = mesh.geometry.getIndex();
+        if (!pos || !index) continue;
+        mesh.updateMatrixWorld();
+        const turned = mesh.matrixWorld.determinant() < 0 ? -1 : 1;
+        // about twenty groups of neighbouring triangles, each as one spot of its size
+        const faces = index.count / 3;
+        const each = Math.max(1, Math.ceil(faces / 20));
+        for (let f = 0; f < faces; f += each) {
+          const spot = { p: new THREE.Vector3(), n: new THREE.Vector3(), size: 0 };
+          for (let k = f; k < Math.min(faces, f + each); k++) {
+            a.fromBufferAttribute(pos, index.getX(k * 3)).applyMatrix4(mesh.matrixWorld);
+            b.fromBufferAttribute(pos, index.getX(k * 3 + 1)).applyMatrix4(mesh.matrixWorld);
+            c.fromBufferAttribute(pos, index.getX(k * 3 + 2)).applyMatrix4(mesh.matrixWorld);
+            const n = b.sub(a).cross(c.sub(a)).multiplyScalar(turned);
+            const size = n.length();
+            if (size > spot.size / Math.max(1, k - f)) spot.p.copy(a);
+            spot.n.add(n);
+            spot.size += size;
+          }
+          if (spot.size > 0) {
+            spot.n.normalize();
+            spots.push(spot);
+            const kind = this.objects.get(id)!.mats[0]?.userData.kind as string;
+            (ofKind.get(kind) ?? ofKind.set(kind, []).get(kind)!).push(spot);
+          }
+        }
+      }
+    if (!spots.length) return null;
+    // a wide origin counts no more than the small insertion that belongs to it
+    for (const list of ofKind.values()) {
+      const sum = list.reduce((s, x) => s + x.size, 0);
+      for (const x of list) x.size /= sum;
     }
-    this.raycaster.far = Infinity;
-    return seen / pts.length;
+    const all = spots.reduce((s, x) => s + x.size, 0);
+    const mean = spots.reduce((s, x) => s.addScaledVector(x.n, x.size / all), new THREE.Vector3());
+    const one = mean.length() > 0.35; // otherwise they look in different directions
+    const base = one ? mean.normalize() : new THREE.Vector3(0, 0, 1);
+    const up = new THREE.Vector3(0, 1, 0);
+    const tilt = Math.asin(THREE.MathUtils.clamp(base.y, -1, 1));
+    const level = base.clone().setY(0);
+    if (level.length() < 0.2) level.set(0, 0, 1);
+    level.normalize();
+    let best = base;
+    let most = -1;
+    for (const [turn, share] of one ? [[0, 1], [35, 0.95], [-35, 0.95], [70, 0.9], [-70, 0.9]] : [[0, 1], [180, 1], [90, 0.95], [-90, 0.95], [45, 0.85], [-45, 0.85], [135, 0.85], [-135, 0.85]])
+      for (const lift of [0, 25, -25]) {
+        const e = THREE.MathUtils.clamp(tilt + THREE.MathUtils.degToRad(lift), -0.8, 0.8);
+        const dir = level.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(turn)).multiplyScalar(Math.cos(e)).setY(Math.sin(e));
+        const open = this.inTheOpen(target, dir, solid);
+        const parts = [...ofKind.values()].map((list) => list.reduce((s, x) => { const face = x.n.dot(dir); return face > 0.05 && open(x.p) ? s + face * x.size : s; }, 0));
+        // a side that shows some of the origin and some of the insertion is better than all of one
+        const seen = (parts.reduce((s, x) => s + x, 0) / parts.length + Math.min(...parts)) * share * (1 - 0.55 * Math.abs(Math.sin(e)));
+        if (seen > most + 1e-3) {
+          most = seen;
+          best = dir;
+        }
+      }
+    return best;
   }
 
   private isGhostMesh(obj: THREE.Object3D) {
     const m = (obj as THREE.Mesh).material as TissueMaterial | undefined;
     return !!m && m.opacity < 0.2;
+  }
+
+  private softMesh(m: THREE.Object3D) {
+    const o = this.objects.get(m.userData.sid as string);
+    return !!o && this.motion.isSoft(o);
   }
 
   pickAt(clientX: number, clientY: number): PickResult | null {
@@ -1176,7 +1356,15 @@ export class Engine {
     // With a cut plane the nearest triangle of a mesh may be one that is not drawn, so take every hit
     // and drop those on the removed side; without a cut the first hit per mesh is enough.
     (this.raycaster as any).firstHitOnly = !this.clip;
-    const hits = this.raycaster.intersectObjects(this.getPickables(), false).filter((h) => this.keptByCut(h.point));
+    // muscles bent by the motion rig are not where their mesh is, so they are tested in their present shape
+    const bent = this.motion.busy;
+    const targets = bent ? this.getPickables().filter((m) => !this.softMesh(m)) : this.getPickables();
+    const hits: { object: THREE.Object3D; point: THREE.Vector3; distance: number }[] = this.raycaster.intersectObjects(targets, false).filter((h) => this.keptByCut(h.point));
+    if (bent) {
+      const first = hits.find((h) => !this.isGhostMesh(h.object))?.distance ?? Infinity;
+      for (const h of this.motion.raycast(this.raycaster.ray, this.raycaster.near, Math.min(this.raycaster.far, first), (o) => o.mats.some((m) => m.opacity >= 0.2))) hits.push({ object: h.mesh, point: h.point, distance: h.distance });
+      hits.sort((a, b) => a.distance - b.distance);
+    }
     const solid = hits.find((h) => !this.isGhostMesh(h.object)) ?? hits[0] ?? null;
     let lm: THREE.Intersection | null = null;
     if (this.lmMesh) {
@@ -1291,7 +1479,7 @@ export class Engine {
     if (this.controls.update()) moving = true;
     if (this.motion.update(now)) moving = true;
     if (this.motion.animating) moving = true;
-    if (this.pointerMoved && this.pointerInside && !this.downAt && this.lastPointer && this.lastPointer.type === 'mouse') {
+    if (this.pointerMoved && this.pointerInside && !this.downAt && !this.motion.animating && this.lastPointer && this.lastPointer.type === 'mouse') {
       this.pointerMoved = false;
       const hit = this.pickAt(this.lastPointer.x, this.lastPointer.y);
       const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1390,6 +1578,7 @@ export class Engine {
   private renderFrame(full: boolean) {
     const r = this.renderer;
     this.camera.updateMatrixWorld();
+    if (this.lmMesh && this.camera.position.distanceTo(this.lmEye) > 0.02 * this.camera.position.distanceTo(this.controls.target)) this.updateLandmarkMatrices();
     this.updateLandmarkAreas();
     this.updateKeyLight();
     // shadows: refreshed when the light, the visible set, explode or the pose changed; while moving only
@@ -1503,7 +1692,7 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();
-    this.motion.stop();
+    this.motion.dispose();
     this.post?.dispose();
     this.bgTex.dispose();
     this.renderer.dispose();

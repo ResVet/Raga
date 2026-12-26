@@ -1,14 +1,20 @@
 // What the 3D view shows for a quiz station: before the answer, and once it is known.
 import * as THREE from 'three';
-import type { Engine, Tint } from '../engine/Engine';
-import { LAYERS, type LayerId } from '../engine/layers';
+import type { Engine, SObj, Tint } from '../engine/Engine';
+import { LAYERS, layerOf, type LayerId } from '../engine/layers';
+import { bonesOf, jointClips, type MotionClip } from '../engine/motion';
+import type { DB } from '../data/db';
+import { JOINT_SITES } from '../data/joints';
 import type { Question } from '../quiz/decks';
+import type { OnModel } from '../quiz/onModel';
+import { bonesFor, jointRoom } from './engineExtras';
 import { idsInRegion } from './regions';
 
 const FRONT = new THREE.Vector3(0, 0.12, 1);
 
 /** Clear the specimen so the slides lie on the bare micrograph. */
 export function clearStage(engine: Engine) {
+  engine.motion.stop(true);
   engine.batch(() => {
     for (const l of LAYERS) engine.setLayer(l.id, false);
     engine.setLayer('attachments', false);
@@ -24,6 +30,7 @@ export function clearStage(engine: Engine) {
 
 /** Take the marks of the last station off the model while the next one loads, so its answer does not linger. */
 export function clearMarks(engine: Engine) {
+  engine.motion.stop(true);
   engine.setTint(new Map());
   engine.setXray(false, null);
   engine.setPin(null);
@@ -85,21 +92,64 @@ function pinLandmark(engine: Engine, q: Question, close: boolean): boolean {
  * The side to look from. `dir` is kept unless the target is mostly hidden from there and turning around
  * the body shows clearly more of it (a carpal bone seen from the wrong side sits behind its neighbours).
  */
-function clearestSide(engine: Engine, ids: string[], dir: THREE.Vector3, solid?: (id: string) => boolean): THREE.Vector3 {
+function clearestSide(engine: Engine, ids: string[], dir: THREE.Vector3, solid?: (id: string) => boolean, tilt = false): THREE.Vector3 {
   let best = dir;
   let share = engine.visibleShare(ids, dir, solid);
   if (share >= 0.6) return dir;
   const up = new THREE.Vector3(0, 1, 0);
-  for (const deg of [60, -60, 120, -120, 180]) {
+  const turns: [number, number][] = [[60, 0], [-60, 0], [120, 0], [-120, 0], [180, 0]];
+  // from above or below only when no other side shows it
+  if (tilt) turns.push([0, 0.8], [180, 0.8], [0, -0.8], [180, -0.8]);
+  for (const [deg, y] of turns) {
     const alt = dir.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(deg));
+    if (y) alt.setY(0).normalize().multiplyScalar(0.6).setY(y);
     const s = engine.visibleShare(ids, alt, solid);
-    if (s > share + 0.12) {
+    if (s > share + (y ? 0.25 : 0.12)) {
       best = alt;
       share = s;
       if (s >= 0.8) break;
     }
   }
   return best;
+}
+
+const clipOf = (db: DB, q: Question): MotionClip | undefined => jointClips(db, 'r').find((c) => c.id === q.clip);
+
+/**
+ * Set up a station that asks about a movement: it plays round and round, and nothing marks the muscles that
+ * make it. The bones show the movement best; for the question about the muscles these are there as well.
+ */
+export async function stageMovement(engine: Engine, db: DB, q: Question, alive: () => boolean) {
+  const clip = clipOf(db, q);
+  if (!clip) return;
+  await engine.motion.prepare(clip);
+  if (!alive()) return;
+  engine.setIsolate(movementIds(engine, clip, q, q.type === 'mover'));
+  engine.motion.play(clip, { loop: true, speed: 1, quiet: true });
+  const v = engine.motion.view(clip);
+  if (v) engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+}
+
+/** Draws some structures as glass and leaves all others as they are. */
+function seeThrough(engine: Engine, glass: string[]) {
+  const solid = new Set(engine.objects.keys());
+  for (const id of glass) solid.delete(id);
+  engine.setXray(glass.length > 0, solid, 0.3);
+}
+
+/** The bones of the body part, with all its muscles or only those that take part. */
+function movementIds(engine: Engine, clip: MotionClip, q: Question, all: boolean): Set<string> {
+  const part = q.region ? idsInRegion(engine, q.region) : [...engine.objects.keys()];
+  const work = new Set([...clip.muscles, ...clip.assist, ...clip.stretch]);
+  // the bones are never cut off at the edge of the region: a hand is not shown without its arm
+  const ids = bonesOf(clip, [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id));
+  if (all) {
+    // the pharynx would hide the small muscles of the larynx
+    const wanted = (o?: SObj) => o?.layer === 'muscles' && (!clip.def.bones || o.rec.path.some((p) => /laryngeal/i.test(p)));
+    ids.push(...part.filter((id) => wanted(engine.objects.get(id))));
+  }
+  if (!all && q.type === 'mover') ids.push(...work);
+  return new Set(ids);
 }
 
 /** Set up the model for a station. Call once the packs of the question are loaded. */
@@ -127,8 +177,14 @@ export function stageQuestion(engine: Engine, q: Question) {
   }
   engine.setIsolate(iso);
   const tints = new Map<string, Tint>();
-  if (!hidden && q.type !== 'landmark') q.ids.forEach((id) => tints.set(id, 'target'));
+  if (!hidden && q.type !== 'landmark' && !q.clip) q.ids.forEach((id) => tints.set(id, 'target'));
   engine.setTint(tints);
+  if (q.clip) {
+    // stageMovement does the rest
+    engine.setXray(false, null);
+    engine.setPin(null);
+    return;
+  }
   if (q.ghost && !hidden) {
     const focus = new Set(q.ids);
     for (const o of engine.objects.values()) if (o.layer === 'skeleton') focus.add(o.rec.id);
@@ -142,6 +198,13 @@ export function stageQuestion(engine: Engine, q: Question) {
   }
   if (hidden) {
     engine.frameVisible({ dir: FRONT });
+    return;
+  }
+  const site = JOINT_SITES[q.key];
+  if (site) {
+    const dir = new THREE.Vector3(...site.from);
+    if (q.near) engine.frameBox(jointRoom(engine, q.near), { dir, pad: 1.7 });
+    else engine.frameIds(q.ids, { dir, pad: 1.6 });
     return;
   }
   const box = new THREE.Box3();
@@ -170,10 +233,12 @@ export function stageQuestion(engine: Engine, q: Question) {
   const pad = q.layers.some((l) => l === 'muscles' || l === 'arteries' || l === 'veins' || l === 'nerves') ? 1.5 : 1.9;
   // faded structures do not hide anything; with the X-ray on, only bone can be in the way
   const solid = q.ghost ? (id: string) => engine.objects.get(id)?.layer === 'skeleton' : undefined;
-  engine.frameBox(box, { dir: clearestSide(engine, q.ids, dir, solid), pad });
+  const view = clearestSide(engine, q.ids, dir, solid);
+  // a joint between its bones, the vomer or a bronchus in the lung cannot be seen from any side: the rest is faded
+  if (engine.visibleShare(q.ids, view, solid, 60) < 0.35) engine.setXray(true, new Set(q.ids));
+  engine.frameBox(box, { dir: view, pad });
 }
 
-/** Show the answer on the model: colour the target, mark a wrong pick, bring hidden targets into view. */
 /**
  * Where a case takes place and what must stay in sight there. Structures much smaller than the longest
  * one mark the spot: a nerve that runs the length of the arm, listed with two muscles of the thumb, is a
@@ -214,8 +279,23 @@ function sideOf(engine: Engine, q: Question, place: THREE.Box3): THREE.Vector3 {
   return d.lengthSq() > 1e-5 ? d.normalize().multiplyScalar(0.8).add(new THREE.Vector3(0, 0.1, 0.35)).normalize() : FRONT.clone();
 }
 
-export function revealAnswer(engine: Engine, q: Question, ok: boolean, pickedId: string | null) {
+/** Show the answer on the model: colour the target, mark a wrong pick, bring hidden targets into view. */
+export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, pickedId: string | null) {
   const tints = new Map<string, Tint>();
+  if (q.clip) {
+    // the muscles light up in the colours of their roles, and those that have no part in it make way
+    const clip = clipOf(db, q);
+    if (!clip) return;
+    engine.setIsolate(movementIds(engine, clip, { ...q, type: 'mover' }, false));
+    engine.motion.setQuiet(false);
+    const v = engine.motion.view(clip);
+    if (v) {
+      seeThrough(engine, v.fade);
+      // the panel has grown and left less room
+      engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    }
+    return;
+  }
   if (q.type === 'case') {
     const ids = (q.reveal ?? []).filter((id) => engine.objects.has(id));
     if (!ids.length) return;
@@ -247,4 +327,69 @@ export function revealAnswer(engine: Engine, q: Question, ok: boolean, pickedId:
     engine.setXray(true, focus);
     pinLandmark(engine, q, false);
   }
+}
+
+/** Lights up the answer once its packs are there. The structure that was asked about stays pink, the answer is green. */
+export async function showOnModel(engine: Engine, db: DB, q: Question, m: OnModel, clip: MotionClip | null, alive: () => boolean) {
+  const skeleton = [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id);
+  if (clip) {
+    await engine.motion.prepare(clip);
+    if (!alive()) return;
+    engine.batch(() => {
+      engine.setTint(new Map());
+      engine.setXray(false, null);
+      engine.setIsolate(new Set([...bonesOf(clip, skeleton), ...clip.muscles, ...clip.assist, ...clip.stretch]));
+    });
+    engine.motion.play(clip, { loop: true, speed: 1 });
+    const v = engine.motion.view(clip);
+    if (v) {
+      seeThrough(engine, v.fade);
+      engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    }
+    return;
+  }
+  const ids = m.ids.filter((id) => engine.objects.has(id));
+  if (!ids.length) return;
+  const areas = q.type === 'origin' || q.type === 'insertion', bone = new Set(skeleton);
+  // a muscle would lie over its own origin and over its nerve: it is only hinted at
+  const hint = areas || q.type === 'nerve';
+  // an origin outside the body part (the latissimus dorsi comes from the spine and the pelvis) needs all the bones
+  const part = q.region ? skeletonOf(engine, q) : skeleton;
+  const carriers = areas ? db.attachments.filter((a) => a.bone && ids.includes(a.id)).map((a) => a.bone!) : [];
+  const near = carriers.every((b) => part.includes(b)) ? part : skeleton;
+  const around = areas ? bonesFor(db, ids, near) : near;
+  const focus = new Set([...ids, ...(hint ? [] : q.ids), ...(q.type === 'articulates' ? [] : around)]);
+  engine.batch(() => {
+    for (const id of ids) {
+      const layer = layerOf(db.byId.get(id)!);
+      if (layer !== 'attachments') engine.setLayer(layer, true);
+    }
+    if (areas) engine.setAttachments(ids);
+    if (hint || q.region) engine.setIsolate(new Set([...around, ...q.ids, ...ids]));
+    const tints = new Map<string, Tint>();
+    if (!hint) q.ids.forEach((id) => tints.set(id, 'target'));
+    if (!areas) ids.forEach((id) => tints.set(id, 'right'));
+    engine.setTint(tints);
+    engine.setXray(true, focus);
+  });
+  const boxOf = (list: string[]) => {
+    const b = new THREE.Box3();
+    for (const id of list) {
+      const o = engine.objects.get(id);
+      if (o) b.union(o.box);
+    }
+    return b;
+  };
+  const size = (b: THREE.Box3) => b.getBoundingSphere(new THREE.Sphere()).radius;
+  const asked = boxOf(q.ids);
+  let box = areas ? boxOf(ids) : boxOf([...q.ids, ...ids]);
+  // a nerve that runs through the whole limb would push the muscle far away
+  if (!areas && size(box) > 2.4 * size(asked)) box = asked;
+  const least = 0.075 / Math.max(size(box), 0.01);
+  const solid = (id: string) => (areas || q.type === 'nerve' ? bone.has(id) : focus.has(id));
+  // a painted area is looked at face on, anything else from where the student is
+  const view = (areas && engine.faceOn(ids, solid)) || clearestSide(engine, ids, engine.camera.position.clone().sub(engine.controls.target).normalize(), solid, true);
+  // on the inner side of a cartilage, or under the transverse processes: the bones are faded too
+  if (engine.visibleShare(ids, view, solid, 60) < 0.3) engine.setXray(true, new Set(ids));
+  engine.frameBox(box, { dir: view, pad: Math.max(1.2, least) });
 }

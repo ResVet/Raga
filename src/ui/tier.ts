@@ -1,5 +1,5 @@
 // Picks a graphics tier for the device when the user has not chosen one.
-// Ultra draws about nine million triangles and is what makes weak GPUs drop the 3D view, so it is
+// Ultra draws up to twelve million triangles and is what makes weak GPUs drop the 3D view, so it is
 // only chosen where the hardware clearly allows it. Anyone can still switch tiers by hand.
 import type { Quality } from './ctx';
 

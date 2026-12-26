@@ -60,6 +60,8 @@ export interface AppCtx {
   toast: (msg: string, action?: { label: string; run: () => void }) => void;
   base: string;
   compact: boolean;
+  /** compact and held sideways: panels stand beside the model */
+  low: boolean;
   /** Effect defaults of the running graphics tier, and whether the engine can switch them. */
   fxDefaults: Effects;
   fxSupported: boolean;

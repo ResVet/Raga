@@ -29,7 +29,11 @@ setExplode, setClip, frameIds, frameVisible, frameBox, framePoint, view, setInse
 setLandmarks, highlightLandmark, setPin, getPinHead, project, pickAt, onHover, onPick, onDoublePick, onFrame,
 worldPointOn, registerAttachmentBone, screenshot, objects, dispose`.
 Visual meaning changes only: `select`/`target` render as an eosin (#ff5d8f) rim glow plus light tint,
-`related` as a violet (#7b6cff) rim, `right` mint (#6ff0c4), `wrong` orange (#ff8a3d).
+`related` as a violet (#7b6cff) rim, `right` mint (#6ff0c4), `wrong` orange (#ff8a3d). `outline` draws a structure
+as clear glass with an eosin edge, for a muscle whose attachments are being shown.
+
+- `setXray(on, focus, body = 0.1)` turns everything outside `focus` into glass. Glass is clear where it is looked at
+  face on and keeps its outline (`uGlass` in the shader); `body` says how much of the surface is left.
 
 - `setInsets` takes the space the panels cover on each side, in CSS pixels. The specimen is centred in what is
   left and the frame calls fit it there. The quiz station measures its placard and answer panel and passes
@@ -40,43 +44,52 @@ Visual meaning changes only: `select`/`target` render as an eosin (#ff5d8f) rim 
 - `visibleShare(ids, dir, solid?)` returns how much of some structures can be seen from a direction (0 to 1):
   the share of sample points on their surfaces that no other visible structure covers. `solid` narrows what
   counts as cover, for example to bone only while the X-ray fades everything else. The quiz uses it to look at
-  a small or deep target from the side where it is not hidden.
+  a small or deep target from the side where it is not hidden. `covers(ids, dir)` names what stands in front, point
+  by point.
+- `faceOn(ids, solid?)` returns the direction from which thin areas, such as an origin and an insertion, are seen
+  best: about the way they look, turned until no bone is in front.
 - `framePoint(p, n, dist)` returns the position the camera flies to, and `covered(p, eye, own?)` tells whether
   another visible structure stands between a point and that position. The quiz uses the pair for landmark
   questions: a joint surface faces the neighbouring bone, so when that bone is in the way everything except
   the bone of the landmark is faded with `setXray`.
 
-## Motion API (new, `src/engine/motion.ts`, reachable as `engine.motion`)
+## Motion API (`src/engine/motion.ts`, reachable as `engine.motion`)
 
 ```ts
-export type JointId = 'shoulder' | 'elbow' | 'radioulnar' | 'wrist' | 'hip' | 'knee' | 'ankle' | 'subtalar';
-export type MovementId =
-  | 'flexion' | 'extension' | 'abduction' | 'adduction' | 'medial-rotation' | 'lateral-rotation'
-  | 'pronation' | 'supination' | 'radial-deviation' | 'ulnar-deviation'
-  | 'dorsiflexion' | 'plantarflexion' | 'inversion' | 'eversion';
-
-export interface MotionClip {
-  id: string;                       // e.g. 'elbow-flexion-r' or 'm:biceps-brachii-muscle-r'
+interface MotionClip {
+  id: string;                 // 'elbow-flexion-r', 'body-walking-r'
   side: 'l' | 'r';
-  moves: { joint: JointId; movement: MovementId; deg: number }[]; // all played together, rest -> deg
-  muscles: string[];                // structure ids that contract (glow + bulge)
-  stretch: string[];                // antagonist structure ids (violet tint while lengthening)
-  label: { la: string; en: string; id: string }; // e.g. 'Flexio articulationis cubiti'
-  packs: PackId[];                  // packs that must be loaded before play (e.g. ['skeleton','muscles'])
+  joint: JointId; movement: MovementId;
+  def: MovementDef;           // the row of motionTable.ts: track, range, view, angles to show, gait phases
+  moves: { joint; movement; deg }[];
+  muscles: string[]; assist: string[]; stretch: string[]; // structure ids that work, help and give way
+  range: [number, number];    // start and end on the track
+  label: { la; en; id };
+  packs: PackId[];
+  solo: boolean;              // made for one muscle rather than for the movement
 }
 
-clipsForKey(db: DB, key: string, side: 'l' | 'r'): MotionClip[]   // muscle or joint concept key; [] if none
-jointClips(db: DB, side: 'l' | 'r'): MotionClip[]                  // every joint movement, for Motion mode
+clipsForKey(db, key, side): MotionClip[]   // muscle, head, group or joint key; [] if there is none
+jointClips(db, side): MotionClip[]         // every movement, for Motion mode and the quiz
 
-engine.motion.play(clip, opts?: { loop?: boolean; speed?: number }) // caller loads clip.packs first
-engine.motion.pause(); engine.motion.resume(); engine.motion.stop()  // stop eases back to the rest pose
-engine.motion.scrub(t: number)        // 0..1 along one contract-and-relax cycle; pauses playback
-engine.motion.setSpeed(x: number); engine.motion.setLoop(on: boolean)
-engine.motion.state(): { clip: MotionClip | null; t: number; playing: boolean; angles: number[] } // degrees per move
-engine.motion.onTick(cb): () => void  // every frame while a clip is loaded
+await engine.motion.prepare(clip)          // loads the track and ties the muscles that matter to it
+engine.motion.play(clip, { loop, speed, quiet })
+engine.motion.pause(); resume(); stop(atOnce = false)
+engine.motion.scrub(t)                     // 0..1 along the cycle, pauses playback
+engine.motion.setSpeed(x); setLoop(on)
+engine.motion.setQuiet(on)                 // true: plays without marking the muscles (the quiz asks for them)
+engine.motion.state()                      // { clip, t, playing, angles }
+engine.motion.rhythm()                     // share of scapula and humerus in lifting the arm, else null
+engine.motion.view(clip)                   // { box, dir, fade }: where to look from, at what, and what to draw as glass
+engine.motion.onTick(cb): () => void
+engine.motion.hold(id, point); held(hold)  // a point of a structure that keeps its place on it while it moves
 ```
-One cycle goes rest -> full movement -> rest (about 2.6 s at speed 1). `angles` are the live joint angles for the
-read-out. While a clip is loaded, explode is forced to 0.
+
+One cycle goes out and back with a short rest at the end, or round for walking. Angles come in the order of
+`clip.def.show` and carry a sign. `clip.def.bones` narrows the bones that are shown, for the larynx, and `bonesOf(clip, ids)`
+applies it. A new clip starts from the pose that is on screen, so changing movements
+never jumps. While a clip is loaded, explode is forced to 0. Picking, hover, labels and `boxNow` see the bones and
+the soft tissue where they are drawn.
 
 ## Effects
 
@@ -122,6 +135,25 @@ foramina, canals, pits #4ade80; parts of a bone (body, neck, ramus, angle) #2f7b
 foramina 4-6 mm, scaled by bone size. Origin (#e5484d) and insertion (#3b82f6) patches are emissive with
 an outline rim.
 
+## Data that the engine reads
+
+Beside name, side, pack and path a record of `catalog.json` can carry:
+- `open`: the mesh has an open edge, so both sides are drawn (`pipeline/open_ends.mjs`).
+- `on`: the bone that takes it along in a movement; it has no nodes of its own (the eyes).
+- `pull`: metres it moves forwards when the model is taken apart, for parts that lie inside each other.
+A landmark has `r` when it is an opening: the radius of the marked area.
+
+`layerOf(record)` gives the layer of a structure and `alongOf(record)` more layers that it is shown with. The eyeballs
+count as organs and are also there with muscles, nerves and skin; the conjunctiva belongs to the skin. `COMPANION` names
+the pack that is loaded together with another one. All three are in `src/engine/layers.ts`.
+
+`db.showing(key)` answers what to light up for an entry: `{ ids, as }`, where `as` is `self`, `examples` or `place`.
+`src/data/places.ts` has the lists for entries that the model has no shape for.
+
+Skin, hair and nails are drawn 1.6 to 1.9 mm nearer to the camera than they are (`front` in `materials.ts`, `uFront` in the
+shader), so that a muscle or a vessel that lies just under the skin of the source model does not come through. During
+a movement it is up to 16 mm, since the skin goes along with the bones and does not know how far a muscle swells.
+
 ## Tier switch
 
 `new Engine(container, { quality, base })` with `quality` omitted means `'ultra'`. Models load from
@@ -130,34 +162,36 @@ an outline rim.
 comes back. The settings (`loadSettings` in `src/ui/ctx.ts`) are interface-owned: `autoQuality` is on until the
 user picks a tier, and while it is on `quality` holds the tier chosen for the device by `autoTier()`.
 
-## Motion notes
+## How the movements work
 
-`clipsForKey(db, key, side)` accepts a muscle, a muscle part or head, a muscle group (e.g.
-`biceps-brachii-muscle`, `deltoid-muscle`, `quadriceps-femoris`) or a joint key (`elbow-joint`,
-`glenohumeral-joint`, `knee-joint`...). The first clip is the most typical action. Movements whose range
-starts away from the anatomical position ease into a start pose first (about 0.5 s): elbow and knee
-extension start flexed, shoulder and hip adduction start abducted, pronation and supination start
-mid-prone (ranges measured from there, as in clinical goniometry). `angles` report degrees moved from
-that start. Picking during motion hits the posed bones; soft tissue is picked at rest. Rotation of the
-shoulder and hip is shown with the elbow or knee held at 90 degrees (`START_ALSO` in `motionTable.ts`), so the
-forearm or leg works as a pointer.
+**Skeleton.** `skeleton.ts` turns `public/motion/skeleton.json` into bone matrices. The file is a tree of segments with
+joint centres and axes that `pipeline/rig/frames.py` fits to the bones (spheres for hip and shoulder, hinges for elbow,
+knee and fingers, the condyles for the jaw, the necks of the ribs for breathing). A pose is a list of joint angles.
+Lifting the arm also moves clavicle and scapula through tables (scapulohumeral rhythm), bending the knee moves the
+patella, bending the spine is shared out over the vertebrae. The left side is the mirror image of the right.
 
-### How soft tissue follows the bones
+**Tracks.** `tracks.ts` lists 41 paths through poses, for example the knee from 0 to 135 degrees. A movement in
+`motionTable.ts` is a stretch of such a path, with the muscles and their roles. Flexion and extension share a track.
 
-The weights live in `src/engine/rigWeights.ts`, which has no dependency on three.js and is covered by
-`tests/rig.test.mjs`. The first time a limb moves, `motion.ts` builds two distance fields for the limb on a
-voxel grid (5 mm or coarser): the distance to the bones of the limb, which follow the shoulder or hip, and the
-distance to the fixed bones around that joint. Every vertex of every muscle, tendon, vessel and nerve of the
-limb gets its shoulder or hip weight from the ratio of the two distances, so tissue lying on the limb bones
-follows them fully, tissue on the trunk and girdle stays, and the part in between blends. The joints further
-down the limb (elbow, forearm and wrist; knee, ankle and subtalar joint) use a plane through the joint that
-separates the two segments, with a short blend across it. This takes 0.2 to 0.4 s per limb once and is stored
-in two vertex attributes: `rigW` (how far the vertex follows each of the four joints of the limb) and `rigP`
-(see below).
+**Muscles.** `pipeline/rig` turns every muscle, or group of muscles that share a belly, into a mesh of points and solves
+for its shape step by step along each track (`solve.c`): fibres resist stretching along their course, the volume stays,
+tendons keep their length and are laid through their sheaths, contact keeps the muscle off the bones and off the muscles
+beneath it. `clear.c` then compares the real surfaces over the whole movement and lifts a muscle where a deeper one would
+come out through it. The settings per muscle are in `muscles.py`. What the app gets is, for a few hundred nodes per
+muscle, a small affine motion at 4 to 21 stored positions, relative to the bone the node lies on (`rigStore.ts`).
 
-A muscle is classed by where most of its fleshy part lies. One that lies mostly on the fixed side but inserts
-on the moving bone (latissimus dorsi, pectoralis major, the gluteal muscles) would be stretched into a thin
-web by rotation alone. For these the rig finds the insertion, the vertices that follow the bone fully, and
-adds a pull: each vertex slides along the direction of its fibres by a share of the distance the insertion
-has travelled, large near the insertion and zero at the origin. The vertex shader applies the joint rotations
-first and the pull after them (`RIG_GLSL` in `organic.ts`, uniform `uPull` per structure).
+**Playback.** The first time a structure moves, a worker finds the four nodes that carry each of its vertices
+(`soft.ts`, `bind.worker.ts`) and stores them as vertex attributes. For every frame the node motions are blended
+between two stored positions, written into a float texture, and the vertex shader does the rest. Bones are moved
+by their matrices.
+
+**Everything else.** Vessels, nerves, ligaments, fasciae, skin, organs and small muscles are not simulated. `follow.mjs`
+gives them their own nodes, each of which holds on to up to six bones or muscle nodes near it. Structures that touch share
+nodes, so a vessel does not come apart where two of its parts meet.
+
+**Files.** `public/motion` holds the skeleton, `rig.json` and `rig.bin` (nodes), one `.bin` per track, and `follow.json`
+and `follow.bin`. All of them carry the stamp of the nodes they were made for, and files from two different bakes are refused.
+
+**Tests.** `tests/motion.test.mjs` checks that left and right mirror each other, that every movement goes the way its name
+says, that muscles have their own shape in the anatomical position and are nowhere torn, that the carried structures hold
+on to something that exists, and that the table names only muscles of the catalogue.

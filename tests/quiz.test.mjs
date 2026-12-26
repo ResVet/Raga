@@ -8,7 +8,7 @@ globalThis.localStorage = {
   removeItem: (k) => void store.delete(k),
 };
 
-const { DB, DECKS, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
+const { CLASSES, DB, DECKS, JOINT_SITES, PLACES, answerOnModel, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
 
 const data = (f) => JSON.parse(readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
 const db = new DB('/');
@@ -34,7 +34,7 @@ for (const d of DECKS) {
   for (const q of qs) {
     const ok = q.answers.length > 0 && !!q.display && q.packs.length > 0 && q.layers.length > 0 && d.types.includes(q.type) && q.deck === d.id;
     if (!ok) check(false, `${d.code}: ${q.id} is incomplete`);
-    if (q.type !== 'case' && !q.landmark && q.type !== 'joint' && q.type !== 'axes' && q.type !== 'ligament' && !q.ids.length) check(false, `${d.code}: ${q.id} has no mesh to show`);
+    if (q.type !== 'case' && !q.landmark && !q.ids.length) check(false, `${d.code}: ${q.id} has no mesh to show`);
   }
   console.log(`ok   ${d.code.padEnd(4)} ${String(qs.length).padStart(4)} questions`);
 }
@@ -51,6 +51,15 @@ check(!has('pa5', 'name:lateral-head-of-gastrocnemius'), 'a muscle head is not a
 check(has('pa8', 'name:median-nerve') && has('pa8', 'roots:median-nerve') && has('pa8', 'from:deep-brachial-artery') && has('pa8', 'drains:great-saphenous-vein'), 'PA8 asks names, roots, parent vessels and drainage');
 check(decks.get('pa8').every((q) => db.content.get(q.key)?.domain === 'vn'), 'every PA8 card has a written entry');
 check(questionIndex(db, false).size >= 2500, 'the index holds every card once');
+
+// the movement deck: the clip exists, the movement is accepted in three languages and never taken for its opposite
+const mv = new Map(decks.get('mv').map((q) => [q.id, q]));
+check([...mv.values()].every((q) => /^[a-z]+-[a-z-]+-r$/.test(q.clip) && q.label && q.key === `motion:${q.clip}`), 'every movement card names its clip and joint');
+const abd = mv.get('movement:shoulder-abduction');
+check(['Abductio', 'abduksi', 'abduction', 'abductio humeri'].every((a) => grade(a, abd.answers).ok) && ['adductio', 'aduksi', 'adduction'].every((a) => !grade(a, abd.answers).ok), 'abduction is not taken for adduction');
+check(grade('deltoideus', mv.get('mover:shoulder-abduction').answers).ok && grade('m. supraspinatus', mv.get('mover:shoulder-abduction').answers).ok && !grade('infraspinatus', mv.get('mover:shoulder-abduction').answers).ok, 'either prime mover of abduction counts');
+check(grade('masseter', mv.get('mover:jaw-closing').answers).ok, 'a muscle is accepted for its parts');
+check(!mv.has('movement:body-walking') && !mv.has('mover:body-squatting'), 'walking and squatting are not asked');
 
 // ---------------------------------------------------------------- multiple choice
 let withOptions = 0, typedOnly = 0;
@@ -79,6 +88,51 @@ for (const d of DECKS) {
 check(withOptions > 2300, `most questions have options (${withOptions})`);
 check(typedOnly < 30, `few questions fall back to typing (${typedOnly})`);
 console.log(`ok   options for ${withOptions} questions, ${typedOnly} typed only`);
+
+// ---------------------------------------------------------------- joints shown by their bones
+for (const [key, site] of Object.entries(JOINT_SITES)) {
+  if (!db.content.get(key)) check(false, `${key}: a joint without a text`);
+  for (const b of site.bones) if (!db.byKey.has(b)) check(false, `${key}: no bone ${b}`);
+  if (site.at && !site.bones.includes(db.byId.get(db.siteOf(key)?.on)?.k)) check(false, `${key}: the landmark is not on one of its bones`);
+  if (db.idsForKey(key).length < site.bones.length) check(false, `${key}: the model has parts of its own for this joint`);
+}
+const named = [...db.content.values()].filter((c) => c.kind === 'joint' && c.facts?.surfaces);
+const lost = named.filter((c) => !db.idsForKey(c.key).length && !db.partsOf(c.key).length).map((c) => c.key);
+check(!lost.length, `every joint with joint surfaces can be shown on the model ${lost.join(' ')}`);
+
+// ---------------------------------------------------------------- something to look at for every entry
+for (const [key, place] of PLACES) {
+  if (!db.content.has(key)) check(false, `places: no entry ${key}`);
+  if (db.idsForKey(key).length) check(false, `places: the model has a shape for ${key}`);
+  for (const k of place.keys) if (!db.idsForKey(k).length) check(false, `places: nothing in the model is called ${k}`);
+}
+for (const [key, re] of Object.entries(CLASSES)) if (!db.structures.some((s) => s.pack === 'skeleton' && re.test(s.k))) check(false, `places: no bone for ${key}`);
+const blank = [...db.content.keys()].filter((k) => !db.lmByKey.has(k) && !db.showing(k).ids.length);
+check(!blank.length, `every entry lights up something on the model ${blank.join(' ')}`);
+check(db.showing('biceps-femoris-muscle').ids.length === 4 && db.showing('biceps-femoris-muscle').as === 'self', 'a muscle with two heads lights up as a whole');
+check(db.showing('os-longum').as === 'examples' && db.showing('vocal-fold').as === 'place', 'examples and places are told apart');
+
+// ---------------------------------------------------------------- answers shown on the model
+// ends on tendons, on an aponeurosis or on the other side have no area on a bone
+const NO_AREA = /^(lumbrical-muscles-of-(hand|foot)|oblique-arytenoid-muscle)$|^(palmaris-longus-muscle|quadratus-plantae-muscle|diaphragm):insertion$|^(opponens-digiti-minimi-muscle-of-foot|transverse-arytenoid-muscle):origin$/;
+const shown = { origin: 0, insertion: 0, action: 0 };
+for (const q of [...decks.values()].flat()) {
+  if (!(q.type in shown)) continue;
+  const m = answerOnModel(db, q);
+  if (m) shown[q.type]++;
+  if (m && q.type !== 'action') for (const id of m.ids) if (db.attachments.find((a) => a.id === id)?.kind !== q.type) check(false, `${q.id}: ${id} has the other role`);
+  if (!m && q.type !== 'action' && !NO_AREA.test(q.key) && !NO_AREA.test(`${q.key}:${q.type}`)) check(false, `${q.id}: no painted area for the answer`);
+}
+check(shown.origin > 100 && shown.insertion > 100 && shown.action > 85, `origins, insertions and actions can be shown on the model (${Object.values(shown).join(', ')})`);
+
+// ---------------------------------------------------------------- links between entries
+let links = 0, dead = 0;
+for (const c of db.content.values())
+  for (const f of ['articulates', 'motor', 'ligaments', 'branches', 'blood']) for (const n of c.facts?.[f] ?? []) if (db.keyOf(n.replace(/\s*\(.*$/, ''))) links++;
+for (const c of db.content.values())
+  for (const f of ['parts', 'shapes', 'joint', 'muscle', 'part_of']) for (const k of [c.facts?.[f] ?? []].flat()) if (!db.search.some((s) => s.key === k)) { dead++; check(false, `${c.key}: ${f} leads to ${k}, which does not exist`); }
+check(links > 1150, `names in the facts lead to their entries (${links})`);
+check(db.keyOf('Nervus musculocutaneus') === 'musculocutaneous-nerve' && db.keyOf('Ossa parietalia') === 'parietal-bone', 'a name leads to its own entry');
 
 // ---------------------------------------------------------------- clinical cases
 const cases = decks.get('dx');
