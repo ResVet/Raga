@@ -1,0 +1,291 @@
+[
+  {
+    "key": "eyeball",
+    "kind": "organ",
+    "la": "Bulbus oculi",
+    "alt": [
+      "Oculus"
+    ],
+    "en": "Eyeball",
+    "desc": {
+      "en": "Globe about 24 mm long in the front of the orbit, moved by six extraocular muscles. Its wall has three coats: the fibrous coat outside (sclera and cornea), the vascular coat (choroid, ciliary body, iris) and the retina inside. The lens, the vitreous body and the aqueous humour fill it.",
+      "id": "Bola sepanjang kira-kira 24 mm di bagian depan orbita yang digerakkan oleh enam otot ekstraokular. Dindingnya terdiri atas tiga lapis: tunica fibrosa di luar (sclera dan cornea), tunica vasculosa (choroidea, corpus ciliare, iris), dan retina di dalam. Isinya adalah lensa, corpus vitreum, dan humor aquosus."
+    },
+    "facts": {
+      "location": {
+        "en": "In the front half of the orbit, wrapped in fat and the fascial sheath of the eyeball.",
+        "id": "Di separuh depan orbita, dibungkus lemak dan vagina bulbi."
+      },
+      "nerve": [
+        "Nervus opticus (II)",
+        "Nervus oculomotorius (III)",
+        "Nervus trochlearis (IV)",
+        "Nervus abducens (VI)",
+        "Nervus ophthalmicus (V1)"
+      ],
+      "blood": [
+        "Arteria ophthalmica"
+      ]
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "sclera",
+    "kind": "organ-part",
+    "la": "Sclera",
+    "alt": [],
+    "en": "Sclera",
+    "desc": {
+      "en": "White, opaque part of the fibrous coat, about five sixths of the surface of the eyeball. This tough connective tissue keeps the shape of the globe and takes the tendons of the extraocular muscles. At the back the fibres of the optic nerve pass through it at the lamina cribrosa.",
+      "id": "Bagian tunica fibrosa bulbi yang putih dan tidak tembus cahaya, kira-kira lima perenam permukaan bola mata. Jaringan ikat yang liat ini menjaga bentuk bola mata dan menjadi tempat insersi otot-otot ekstraokular. Di belakang, serabut n. opticus menembusnya di lamina cribrosa sclerae."
+    },
+    "facts": {
+      "location": {
+        "en": "From the limbus of the cornea back to the optic nerve; in front it is covered by the conjunctiva.",
+        "id": "Dari limbus corneae ke belakang sampai n. opticus; di depan ditutupi oleh conjunctiva."
+      },
+      "features": {
+        "en": "Thickest at the back (about 1 mm), thinnest behind the insertions of the straight muscles.",
+        "id": "Paling tebal di belakang (kira-kira 1 mm), paling tipis di belakang insersi mm. recti."
+      },
+      "clinical": {
+        "en": "It looks yellow in jaundice. A thin sclera lets the choroid shine through and looks blue, as in osteogenesis imperfecta.",
+        "id": "Tampak kuning pada ikterus. Sclera yang tipis memperlihatkan bayangan choroidea sehingga tampak biru, misalnya pada osteogenesis imperfecta."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "cornea",
+    "kind": "organ-part",
+    "la": "Cornea",
+    "alt": [],
+    "en": "Cornea",
+    "desc": {
+      "en": "Clear front window of the eyeball, about one sixth of the fibrous coat. It bends light more than the lens does. It has no blood vessels and lives on the aqueous humour, the tear film and the vessels at its edge.",
+      "id": "Jendela bening di depan bola mata, kira-kira seperenam tunica fibrosa bulbi. Cornea membiaskan cahaya lebih kuat daripada lensa. Cornea tidak memiliki pembuluh darah dan mendapat nutrisi dari humor aquosus, lapisan air mata, dan pembuluh di tepinya."
+    },
+    "facts": {
+      "location": {
+        "en": "In front of the iris and the pupil; it joins the sclera at the limbus.",
+        "id": "Di depan iris dan pupilla; bertemu dengan sclera di limbus corneae."
+      },
+      "nerve": [
+        "Nervi ciliares longi (nervus ophthalmicus, V1)"
+      ],
+      "clinical": {
+        "en": "Touching it makes both eyes blink. In this corneal reflex V1 brings the signal in and the facial nerve (VII) closes the lids.",
+        "id": "Sentuhan pada cornea membuat kedua mata berkedip. Pada refleks kornea ini V1 membawa sinyal masuk dan n. facialis (VII) menutup kelopak mata."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "choroid",
+    "kind": "organ-part",
+    "la": "Choroidea",
+    "alt": [],
+    "en": "Choroid",
+    "desc": {
+      "en": "Dark coat full of vessels between the retina and the sclera. Its capillaries feed the outer layers of the retina, and its pigment soaks up stray light.",
+      "id": "Lapisan gelap yang kaya pembuluh di antara retina dan sclera. Kapilernya memberi makan lapisan luar retina, dan pigmennya menyerap cahaya yang memantul."
+    },
+    "facts": {
+      "location": {
+        "en": "Lines the sclera from the optic nerve to the ora serrata, where it goes over into the ciliary body.",
+        "id": "Melapisi bagian dalam sclera dari n. opticus sampai ora serrata, lalu berlanjut menjadi corpus ciliare."
+      },
+      "blood": [
+        "Arteriae ciliares posteriores breves (arteria ophthalmica)"
+      ]
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "ciliary-body",
+    "kind": "organ-part",
+    "la": "Corpus ciliare",
+    "alt": [],
+    "en": "Ciliary body",
+    "desc": {
+      "en": "Ring between the choroid and the iris. Its ciliary muscle slackens the zonular fibres so that the lens rounds up for near vision, and its processes make the aqueous humour.",
+      "id": "Cincin di antara choroidea dan iris. M. ciliaris di dalamnya mengendurkan fibrae zonulares sehingga lensa lebih cembung untuk melihat dekat, dan processus ciliares menghasilkan humor aquosus."
+    },
+    "facts": {
+      "location": {
+        "en": "Behind the limbus, around the lens.",
+        "id": "Di belakang limbus corneae, mengelilingi lensa."
+      },
+      "features": {
+        "en": "Pars plicata in front with about 70 ciliary processes, pars plana behind.",
+        "id": "Pars plicata di depan dengan kira-kira 70 processus ciliares, pars plana di belakang."
+      },
+      "nerve": [
+        "Nervus oculomotorius (III), parasympathicus, melalui ganglion ciliare"
+      ]
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "iris",
+    "kind": "organ-part",
+    "la": "Iris",
+    "alt": [],
+    "en": "Iris",
+    "desc": {
+      "en": "Coloured diaphragm in front of the lens, with the pupil as its opening. The m. sphincter pupillae narrows the pupil in bright light and for near vision, the m. dilatator pupillae widens it.",
+      "id": "Diafragma berwarna di depan lensa dengan pupilla sebagai lubangnya. M. sphincter pupillae mengecilkan pupilla saat cahaya terang dan saat melihat dekat, m. dilatator pupillae melebarkannya."
+    },
+    "facts": {
+      "location": {
+        "en": "Between the cornea and the lens; it parts the anterior from the posterior chamber.",
+        "id": "Di antara cornea dan lensa; memisahkan camera anterior dari camera posterior."
+      },
+      "nerve": [
+        "Sphincter: nervus oculomotorius (III), parasympathicus",
+        "Dilatator: sympathicus, ganglion cervicale superius"
+      ],
+      "clinical": {
+        "en": "A wide pupil that does not react to light can mean pressure on the oculomotor nerve. A narrow pupil with a drooping lid points to Horner syndrome.",
+        "id": "Pupil lebar yang tidak bereaksi terhadap cahaya dapat berarti penekanan n. oculomotorius. Pupil sempit disertai kelopak yang turun mengarah ke sindrom Horner."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "retina",
+    "kind": "organ-part",
+    "la": "Retina",
+    "alt": [],
+    "en": "Retina",
+    "desc": {
+      "en": "Inner, light-sensitive coat of the eyeball. Rods and cones hand their signals on to ganglion cells, whose axons meet at the optic disc and leave as the optic nerve. The fovea centralis in the macula is the point of sharpest vision.",
+      "id": "Lapisan dalam bola mata yang peka cahaya. Sel batang dan sel kerucut meneruskan sinyal ke sel ganglion, yang aksonnya berkumpul di discus nervi optici dan keluar sebagai n. opticus. Fovea centralis di macula adalah titik penglihatan paling tajam."
+    },
+    "facts": {
+      "location": {
+        "en": "Lines the choroid; its light-sensitive part ends at the ora serrata.",
+        "id": "Melapisi bagian dalam choroidea; bagian yang peka cahaya berakhir di ora serrata."
+      },
+      "blood": [
+        "Arteria centralis retinae (arteria ophthalmica)"
+      ],
+      "clinical": {
+        "en": "The optic disc has no receptors and is the blind spot. In a retinal detachment the neural layer comes away from the pigment layer.",
+        "id": "Discus nervi optici tidak memiliki reseptor sehingga menjadi bintik buta. Pada ablasio retina, lapisan saraf terlepas dari lapisan pigmen."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "lens",
+    "kind": "organ-part",
+    "la": "Lens",
+    "alt": [],
+    "en": "Lens",
+    "desc": {
+      "en": "Clear, elastic body, curved on both sides, without vessels or nerves. The zonular fibres hold it. When they slacken it rounds up and brings near things into focus.",
+      "id": "Badan bening dan elastis yang cembung di kedua sisi, tanpa pembuluh darah dan saraf. Lensa ditahan oleh fibrae zonulares. Saat serabut ini mengendur, lensa menjadi lebih cembung sehingga benda dekat terlihat jelas."
+    },
+    "facts": {
+      "location": {
+        "en": "Behind the iris, in front of the vitreous body.",
+        "id": "Di belakang iris, di depan corpus vitreum."
+      },
+      "clinical": {
+        "en": "A clouded lens is a cataract. With age the lens stiffens, so reading needs glasses (presbyopia).",
+        "id": "Lensa yang keruh disebut katarak. Dengan bertambahnya usia lensa menjadi kaku sehingga membaca membutuhkan kacamata (presbiopia)."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "zonular-fibres",
+    "kind": "organ-part",
+    "la": "Fibrae zonulares",
+    "alt": [
+      "Zonula ciliaris",
+      "Ligamentum suspensorium lentis"
+    ],
+    "en": "Zonular fibres",
+    "desc": {
+      "en": "Fine fibres that run from the ciliary body to the edge of the lens and hold it in place; together they are the suspensory ligament of the lens. They are tight while the ciliary muscle rests, which flattens the lens for distant vision.",
+      "id": "Serabut halus dari corpus ciliare ke tepi lensa yang menahan lensa di tempatnya; bersama-sama disebut ligamentum suspensorium lentis. Serabut ini tegang saat m. ciliaris beristirahat sehingga lensa lebih pipih untuk melihat jauh."
+    },
+    "facts": {
+      "location": {
+        "en": "Around the edge of the lens, in the posterior chamber.",
+        "id": "Di sekeliling tepi lensa, di dalam camera posterior."
+      },
+      "clinical": {
+        "en": "In Marfan syndrome the weak fibres can let the lens slip, usually upwards.",
+        "id": "Pada sindrom Marfan serabut yang lemah dapat membuat lensa bergeser, biasanya ke atas."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "vitreous-body",
+    "kind": "organ-part",
+    "la": "Corpus vitreum",
+    "alt": [],
+    "en": "Vitreous body",
+    "desc": {
+      "en": "Clear gel behind the lens that fills about four fifths of the eyeball. It is almost all water, held in a net of collagen and hyaluronan, and lies against the retina.",
+      "id": "Gel bening di belakang lensa yang mengisi kira-kira empat perlima bola mata. Hampir seluruhnya air yang terikat dalam jaring kolagen dan hialuronan, dan menempel pada retina."
+    },
+    "facts": {
+      "location": {
+        "en": "Between the lens and the retina.",
+        "id": "Di antara lensa dan retina."
+      },
+      "clinical": {
+        "en": "With age it shrinks and can pull on the retina. Floaters are its clumped fibres.",
+        "id": "Dengan bertambahnya usia corpus vitreum menyusut dan dapat menarik retina. Floaters adalah serabutnya yang menggumpal."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "conjunctiva",
+    "kind": "organ-part",
+    "la": "Tunica conjunctiva",
+    "alt": [
+      "Conjunctiva"
+    ],
+    "en": "Conjunctiva",
+    "desc": {
+      "en": "Thin mucous membrane that lines the lids and turns back over the front of the sclera as far as the edge of the cornea. The fold between the two parts is the fornix.",
+      "id": "Membran mukosa tipis yang melapisi bagian dalam kelopak mata lalu melipat ke atas bagian depan sclera sampai tepi cornea. Lipatan di antara kedua bagian itu disebut fornix conjunctivae."
+    },
+    "facts": {
+      "location": {
+        "en": "Between the lids and the eyeball; here only the part next to the edge of the lids is shown.",
+        "id": "Di antara kelopak dan bola mata; di sini hanya ditampilkan bagian di dekat tepi kelopak."
+      },
+      "clinical": {
+        "en": "The lining of the lower lid is checked for pallor in anaemia. In conjunctivitis its vessels widen and the eye turns red.",
+        "id": "Lapisan dalam kelopak bawah diperiksa untuk melihat pucat pada anemia. Pada konjungtivitis pembuluhnya melebar dan mata menjadi merah."
+      }
+    },
+    "domain": "axial"
+  },
+  {
+    "key": "lacrimal-caruncle",
+    "kind": "organ-part",
+    "la": "Caruncula lacrimalis",
+    "alt": [],
+    "en": "Lacrimal caruncle",
+    "desc": {
+      "en": "Small pink mound in the inner corner of the eye. It lies in the lacrimal lake, where the tears gather before they drain through the lacrimal puncta.",
+      "id": "Tonjolan kecil merah muda di sudut dalam mata. Letaknya di lacus lacrimalis, tempat air mata berkumpul sebelum mengalir ke puncta lacrimalia."
+    },
+    "facts": {
+      "location": {
+        "en": "Medial angle of the eye.",
+        "id": "Angulus oculi medialis."
+      }
+    },
+    "domain": "axial"
+  }
+]

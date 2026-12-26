@@ -148,6 +148,7 @@ a {
 .doc,
 .setup,
 .results,
+.outcome,
 .placard,
 .answer,
 .feedback,
@@ -2625,7 +2626,7 @@ details.more p {
 }
 
 .setup,
-.results {
+.outcome {
   max-width: 660px;
   margin: 0 auto;
   padding: 24px 26px 26px;
@@ -2656,18 +2657,18 @@ details.more p {
   margin: 0 10px;
 }
 .setup h1,
-.results h1 {
+.outcome h1 {
   margin: 12px 0 4px;
   font-size: 28px;
   font-weight: 750;
   letter-spacing: -0.01em;
   line-height: 1.15;
 }
-.results h1 {
+.outcome h1 {
   margin-top: 0;
 }
 .setup .lede,
-.results .lede {
+.outcome .lede {
   margin: 0;
   color: var(--ink-1);
 }
@@ -3938,7 +3939,7 @@ tbody th {
     height: 66px;
   }
   .setup,
-  .results {
+  .outcome {
     padding: 20px 18px;
   }
   .modes,

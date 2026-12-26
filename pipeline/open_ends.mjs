@@ -11,7 +11,7 @@ const file = path.join(models, '../data/catalog.json'), catalog = JSON.parse(fs.
 const LEAST = 6; // mm around the opening
 const wide = new Map();
 for (const pack of new Set(catalog.structures.map((s) => s.pack))) {
-  if (pack === 'attachments') continue;
+  if (pack === 'attachments' || pack === 'senses') continue; // eyes.mjs says it for its own parts
   for (const node of (await io.read(path.join(models, `ultra/${pack}.glb`))).getRoot().listNodes()) {
     if (!node.getMesh()) continue;
     const m = read(node), once = new Map(), near = new Map(), seen = new Set();

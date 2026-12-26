@@ -496,7 +496,7 @@ function Results({ run, onMisses, onBack }: { run: Run; onMisses: (misses: Quest
   return (
     <div className="quiz-wrap">
       <div className="quiz-scroll">
-        <section className="results glass">
+        <section className="outcome glass">
           <h1>{t.results}</h1>
           <p className="score">
             <span className="num big">{right}</span>

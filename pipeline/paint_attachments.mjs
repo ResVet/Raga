@@ -277,6 +277,7 @@ for (const { tier, dir, doc, areas } of tiers) {
     n += I.length / 3;
   }
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: tier === 'ultra' ? EXTMeshoptCompression.EncoderMethod.QUANTIZE : EXTMeshoptCompression.EncoderMethod.FILTER });
+  for (const x of root.listAccessors()) if (!x.listParents().some((y) => y.propertyType === 'Primitive')) x.dispose(); // what an earlier run left behind
   if (!process.env.DRY) await io.write(path.join(dir, 'attachments.glb'), doc);
   console.log(tier, 'areas:', n, 'triangles added,', (fs.statSync(path.join(dir, 'attachments.glb')).size / 1e6).toFixed(2), 'MB');
 }
