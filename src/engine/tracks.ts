@@ -85,6 +85,7 @@ export const TRACKS: Track[] = [
   { id: 'an-flex', ...through({ 'an.flex': -48 }, { 'an.flex': 22 }, 9) },
   { id: 'st-inv', ...through({ 'st.inv': -18 }, { 'st.inv': 32 }, 7) },
   { id: 'to-flex', ...through({ 'to.mtp': -48, 'gt.mtp': -58 }, { 'to.mtp': 28, 'to.pip': 42, 'to.dip': 34, 'gt.mtp': 34, 'gt.ip': 48 }, 9) },
+  { id: 'to-abd', ...through({ 'to.abd': -4 }, { 'to.abd': 12 }, 6) },
   // spine
   { id: 'sp-flex', trunk: true, ...through({ 'lum.flex': -24, 'tho.flex': -14, 'cer.flex': -30, 'sh.flex': -20 }, { 'lum.flex': 50, 'tho.flex': 28, 'cer.flex': 30, 'sh.flex': 74 }, 12) },
   { id: 'sp-lat', trunk: true, twoSided: true, ...through({ 'lum.lat': -20, 'tho.lat': -20, 'cer.lat': -18 }, { 'lum.lat': 20, 'tho.lat': 20, 'cer.lat': 18, 'sh.abd': 14 }, 9) }, // the hand slides down the outer side of the thigh

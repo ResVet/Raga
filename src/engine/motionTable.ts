@@ -114,6 +114,7 @@ const GEM = ['superior-gemellus-muscle', 'inferior-gemellus-muscle'];
 const LAT_ROT_HIP = ['piriformis-muscle', 'obturator-internus', ...GEM, 'quadratus-femoris-muscle', 'obturator-externus'];
 const ILIOPSOAS = ['psoas-major', 'iliacus-muscle'];
 const FHB = ['medial-head-of-flexor-hallucis-brevis', 'lateral-head-of-flexor-hallucis-brevis'];
+const ADH = ['oblique-head-of-adductor-hallucis', 'transverse-head-of-adductor-hallucis'];
 const ERECTOR = ['iliocostalis-lumborum-muscle', 'iliocostalis-thoracis-muscle', 'longissimus-thoracis-muscle', 'spinalis-thoracis-muscle'];
 const MULTIFIDUS = ['multifidus-lumborum-muscle', 'multifidus-thoracis-muscle'];
 const EO = 'external-abdominal-oblique-muscle';
@@ -277,9 +278,13 @@ export const MOVEMENTS: MovementDef[] = [
   { joint: 'subtalar', movement: 'eversion', track: 'st-inv', from: 0, to: -18, show: [deg('st.inv')], view: [-1, 0.12, 0.35],
     prime: ['fibularis-longus-muscle', 'fibularis-brevis-muscle'], assist: ['fibularis-tertius-muscle', 'extensor-digitorum-longus'], anta: ['tibialis-posterior-muscle', 'tibialis-anterior-muscle'], name: N('Eversio', 'Eversion', 'Eversi') },
   { joint: 'toes', movement: 'flexion', track: 'to-flex', from: 0, to: 42, show: [deg('to.pip', 0, 'PIP'), deg('to.mtp', 0, 'MTP')], view: [0.75, 0.1, 0.7],
-    prime: ['flexor-digitorum-longus', 'flexor-hallucis-longus'], assist: ['flexor-digitorum-brevis', ...FHB, 'lumbrical-muscles-of-foot', 'quadratus-plantae-muscle'], anta: ['extensor-digitorum-longus', 'extensor-hallucis-longus', 'extensor-digitorum-brevis'], name: N('Flexio', 'Flexion', 'Fleksi') },
+    prime: ['flexor-digitorum-longus', 'flexor-hallucis-longus'], assist: ['flexor-digitorum-brevis', ...FHB, 'flexor-digiti-minimi-of-foot', 'lumbrical-muscles-of-foot', 'quadratus-plantae-muscle'], anta: ['extensor-digitorum-longus', 'extensor-hallucis-longus', 'extensor-digitorum-brevis'], name: N('Flexio', 'Flexion', 'Fleksi') },
   { joint: 'toes', movement: 'extension', track: 'to-flex', from: 0, to: -48, show: [deg('to.mtp', 0, 'MTP')], view: [-0.8, 0.5, 0.75],
     prime: ['extensor-digitorum-longus', 'extensor-hallucis-longus'], assist: ['extensor-digitorum-brevis', 'extensor-hallucis-brevis'], anta: ['flexor-digitorum-longus', 'flexor-hallucis-longus', 'flexor-digitorum-brevis'], name: N('Extensio', 'Extension', 'Ekstensi') },
+  { joint: 'toes', movement: 'abduction', track: 'to-abd', from: 0, to: 12, show: [deg('to.abd')], view: [0.15, 0.9, 0.45],
+    prime: ['abductor-hallucis', 'dorsal-interossei-muscles-of-foot', 'abductor-digiti-minimi-of-foot'], assist: [], anta: [...ADH, 'plantar-interossei-muscles'], name: N('Abductio', 'Abduction', 'Abduksi') },
+  { joint: 'toes', movement: 'adduction', track: 'to-abd', from: 11, to: -4, show: [deg('to.abd')], view: [0.15, -0.85, 0.5],
+    prime: [...ADH, 'plantar-interossei-muscles'], assist: [], anta: ['abductor-hallucis', 'dorsal-interossei-muscles-of-foot', 'abductor-digiti-minimi-of-foot'], name: N('Adductio', 'Adduction', 'Adduksi') },
 
   // ---------------------------------------------------------------- trunk
   { joint: 'spine', movement: 'flexion', track: 'sp-flex', from: 0, to: 50, show: [deg('lum.flex', 0, 'L'), deg('tho.flex', 0, 'T')], view: [-1, 0.1, 0.5], both: true, seconds: 5,
@@ -495,6 +500,10 @@ export const MUSCLES: Record<string, MuscleEntry> = {
   ...each(['flexor-digitorum-brevis', 'quadratus-plantae-muscle', 'lumbrical-muscles-of-foot', ...FHB], 'toes:flexion'),
   'flexor-hallucis-brevis': E(FHB, 'toes:flexion'),
   ...each(['extensor-digitorum-brevis', 'extensor-hallucis-brevis'], 'toes:extension'),
+  'flexor-digiti-minimi-of-foot': E(null, 'toes:flexion'),
+  ...each(['abductor-hallucis', 'abductor-digiti-minimi-of-foot', 'dorsal-interossei-muscles-of-foot'], 'toes:abduction'),
+  'adductor-hallucis': E(ADH, 'toes:adduction'),
+  ...each([...ADH, 'plantar-interossei-muscles'], 'toes:adduction'),
   // trunk
   [RA]: E(null, 'spine:flexion', 'breathing:expiration'),
   ...each([EO, IO], 'spine:rotation', 'spine:lateral-flexion', 'spine:flexion', 'breathing:expiration'),

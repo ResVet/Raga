@@ -101,8 +101,8 @@ const lost = named.filter((c) => !db.idsForKey(c.key).length && !db.partsOf(c.ke
 check(!lost.length, `every joint with joint surfaces can be shown on the model ${lost.join(' ')}`);
 
 // ---------------------------------------------------------------- answers shown on the model
-// ends on tendons, on an aponeurosis, along all ribs or on the other side have no area on a bone
-const NO_AREA = /^(lumbrical-muscles-of-(hand|foot)|(external|internal|innermost)-intercostal-muscles|oblique-arytenoid-muscle)$|^(palmaris-longus-muscle|quadratus-plantae-muscle|diaphragm):insertion$|^(opponens-digiti-minimi-muscle-of-foot|transverse-arytenoid-muscle):origin$/;
+// ends on tendons, on an aponeurosis or on the other side have no area on a bone
+const NO_AREA = /^(lumbrical-muscles-of-(hand|foot)|oblique-arytenoid-muscle)$|^(palmaris-longus-muscle|quadratus-plantae-muscle|diaphragm):insertion$|^(opponens-digiti-minimi-muscle-of-foot|transverse-arytenoid-muscle):origin$/;
 const shown = { origin: 0, insertion: 0, action: 0 };
 for (const q of [...decks.values()].flat()) {
   if (!(q.type in shown)) continue;

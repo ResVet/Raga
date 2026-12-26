@@ -52,10 +52,11 @@ const WITH = {
 // ------------------------------------------------------------------ 2: the missing ends
 // areas of the source that are too small to be made out, or only an outline; the table below has them again
 const SMALL = new Set(['sartorius-muscle-o', ...['flexor-digitorum-profundus-e', 'flexor-digitorum-longus-e', 'extensor-digitorum-longus-e', 'levator-scapulae-o'].flatMap((k) => [k, `${k}1`, `${k}2`, `${k}3`]), 'plantar-interossei-muscles-e', 'plantar-interossei-muscles-e1', 'plantar-interossei-muscles-e2']);
-// muscle | role | bones | distance in mm | options: mesh (when it is not called like the muscle), with,
+// muscle | role | bones | distance in mm | options: mesh (when it is not called like the muscle), with, face (only the side of the bone that looks this way), rough (fewer triangles, for long borders),
 // strip (from and to along a long bone as shares of its length from the upper or rear end, the side it faces, half its width in degrees),
 // tip (mm around the hindmost point of a vertebra, on its spinous process), touch (a direction and mm around the point of the bone that lies furthest that way), mark (a landmark, mm around it, and how far the middle is moved from it)
 const PP = (list, part) => list.map((n) => `proximal-phalanx-of-${n}-finger-of-${part}`).join(' ');
+const RIB = 'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ').map((n) => `${n}-rib-r`);
 const DP = (part) => ['second', 'third', 'fourth', 'fifth'].map((n) => `distal-phalanx-of-${n}-finger-of-${part}`).join(' ');
 const PAINT = [
   ['levator-scapulae', 'origin', 'atlas-c1 axis-c2 vertebra-c3 vertebra-c4', 0, { touch: [[-1, 0, -0.35], 5] }],
@@ -126,14 +127,19 @@ const PAINT = [
   ['posterior-crico-arytenoid-muscle', 'origin', 'cricoid-cartilage', 7, { half: 1 }],
   ['posterior-crico-arytenoid-muscle', 'insertion', 'arytenoid-cartilage-r', 5.5],
   ['levatores-costarum', 'origin', 'vertebra-c7 vertebra-t1 vertebra-t2 vertebra-t3 vertebra-t4 vertebra-t5 vertebra-t6 vertebra-t7 vertebra-t8 vertebra-t9 vertebra-t10 vertebra-t11', 3.5, { mesh: 'levatores-breves-costarum-r', half: 1 }],
-  ['levatores-costarum', 'insertion', 'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ').map((n) => `${n}-rib-r`).join(' '), 1.5, { mesh: 'levatores-breves-costarum-r' }],
+  ['levatores-costarum', 'insertion', RIB.join(' '), 1.5, { mesh: 'levatores-breves-costarum-r' }],
+  // from the lower border of a rib to the upper border of the next one
+  ...['external', 'internal', 'innermost'].flatMap((k) => [
+    [`${k}-intercostal-muscles`, 'origin', RIB.slice(0, 11).join(' '), 1.5, { face: [0, -1, 0], rough: 1 }],
+    [`${k}-intercostal-muscles`, 'insertion', RIB.slice(1).join(' '), 1.5, { face: [0, 1, 0], rough: 1 }],
+  ]),
   ['transversus-thoracis-muscle', 'insertion', 'second third fourth fifth sixth'.split(' ').map((n) => `costal-cartilage-of-${n}-rib-r`).join(' '), 1.5],
 ];
 const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 
 /** The part of a bone within `reach` of the muscle, as a sheet of its own just above the bone. */
-function area(bone, muscle, reach, { half = 0, fine = 1, off = 0.05, strip = null, tip = 0, touch = null, mark = null } = {}) {
-  const v = new THREE.Vector3(), hit = {}, far = (reach + 6) * MM, tall = 0.3 * MM;
+function area(bone, muscle, reach, { half = 0, face = null, rough = 0, fine = 1, off = 0.05, strip = null, tip = 0, touch = null, mark = null } = {}) {
+  const v = new THREE.Vector3(), hit = {}, far = (reach + 6) * MM, tall = (rough ? 0.5 : 0.3) * MM;
   let along = null;
   if (strip) { // the long axis of the bone: from the middle of its upper (or rear) end to the middle of the other one
     const c = [0, 1, 2].map((j) => bone.P.reduce((x, p) => x + p[j], 0) / bone.P.length), k = [0, 1, 2].map((j) => Math.max(...bone.P.map((p) => p[j])) - Math.min(...bone.P.map((p) => p[j])));
@@ -157,10 +163,11 @@ function area(bone, muscle, reach, { half = 0, fine = 1, off = 0.05, strip = nul
     return l > 0.4 * MM && dot(unit(d), n) < -0.25 ? 99 : l / MM;
   };
   const inside = (p) => !half || p[0] < -0.2 * MM;
+  const turned = (p, n) => (face ? Math.max(gap(p, n), reach + (0.15 - dot(n, face)) * 8) : gap(p, n));
   // triangles that can take part, as a mesh with one normal and one shade per point
   const N = bone.P.map(() => [0, 0, 0]), A = bone.P.map(() => [0, 0]), I = [];
   for (const { w, N: n, A: a, I: t } of bone.prims) { w.forEach((i, c) => { for (let j = 0; j < 3; j++) N[i][j] += n[c][j]; A[i][0] += a[c]; A[i][1]++; }); for (const c of t) I.push(w[c]); }
-  const wide = new Float64Array(bone.P.length).fill(-1), of = (i) => (wide[i] >= 0 ? wide[i] : (wide[i] = inside(bone.P[i]) ? gap(bone.P[i], unit(N[i])) : 99));
+  const wide = new Float64Array(bone.P.length).fill(-1), of = (i) => (wide[i] >= 0 ? wide[i] : (wide[i] = inside(bone.P[i]) ? turned(bone.P[i], unit(N[i])) : 99));
   const own = new Map(), m = { P: [], prims: [{ w: [], N: [], A: [], I: [] }] }, pr = m.prims[0];
   for (let t = 0; t < I.length; t += 3) {
     const id = [I[t], I[t + 1], I[t + 2]];
@@ -170,7 +177,7 @@ function area(bone, muscle, reach, { half = 0, fine = 1, off = 0.05, strip = nul
   if (!pr.I.length) return null;
   // only the band along the edge needs small triangles
   let f = [];
-  const measure = () => { const at = new Map(); pr.w.forEach((i, c) => at.set(i, c)); for (let i = f.length; i < m.P.length; i++) f.push(Math.min(reach + 4, inside(m.P[i]) ? gap(m.P[i], pr.N[at.get(i)]) : 99)); return at; };
+  const measure = () => { const at = new Map(); pr.w.forEach((i, c) => at.set(i, c)); for (let i = f.length; i < m.P.length; i++) f.push(Math.min(reach + 4, inside(m.P[i]) ? turned(m.P[i], pr.N[at.get(i)]) : 99)); return at; };
   let at = measure();
   for (let k = 0; k < 6; k++) {
     const n = m.P.length;
@@ -182,7 +189,7 @@ function area(bone, muscle, reach, { half = 0, fine = 1, off = 0.05, strip = nul
     if (m.P.length === n) break;
   }
   const by = m.P.map(() => new Set()); for (let t = 0; t < pr.I.length; t += 3) { const id = [0, 1, 2].map((c) => pr.w[pr.I[t + c]]); id.forEach((i) => id.forEach((j) => i !== j && by[i].add(j))); }
-  for (let k = 0; k < 10; k++) f = f.map((x, i) => { const n = [...by[i]]; return n.length ? 0.4 * x + (0.6 * n.reduce((s, j) => s + f[j], 0)) / n.length : x; });
+  for (let k = 0; k < (rough ? 24 : 10); k++) f = f.map((x, i) => { const n = [...by[i]]; return n.length ? 0.4 * x + (0.6 * n.reduce((s, j) => s + f[j], 0)) / n.length : x; });
   // small holes are closed
   const seen = new Set();
   f.forEach((x, i) => {
@@ -206,8 +213,8 @@ function area(bone, muscle, reach, { half = 0, fine = 1, off = 0.05, strip = nul
   // no crumbs
   const up = out.P.map((_, i) => i), top = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   for (let t = 0; t < o.I.length; t += 3) { up[top(o.I[t])] = top(o.I[t + 1]); up[top(o.I[t + 1])] = top(o.I[t + 2]); }
-  const size = new Map(), face = (t) => { const [a, b, c] = [0, 1, 2].map((k) => out.P[o.I[t + k]]), u = sub(b, a), w = sub(c, a); return len([u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]) / 2 / MM / MM; };
-  for (let t = 0; t < o.I.length; t += 3) size.set(top(o.I[t]), (size.get(top(o.I[t])) ?? 0) + face(t));
+  const size = new Map(), extent = (t) => { const [a, b, c] = [0, 1, 2].map((k) => out.P[o.I[t + k]]), u = sub(b, a), w = sub(c, a); return len([u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]) / 2 / MM / MM; };
+  for (let t = 0; t < o.I.length; t += 3) size.set(top(o.I[t]), (size.get(top(o.I[t])) ?? 0) + extent(t));
   const most = Math.max(...size.values()), keep = [];
   for (let t = 0; t < o.I.length; t += 3) if (size.get(top(o.I[t])) > Math.max(0.15 * most, 2)) keep.push(o.I[t], o.I[t + 1], o.I[t + 2]);
   if (!keep.length) return null;
@@ -238,7 +245,7 @@ for (const tier of process.argv.length > 2 ? process.argv.slice(2) : ['high', 'u
     for (const b of list.split(' ')) {
       if (!skeleton.has(b)) throw new Error(`no bone ${b}`);
       if (!bones.has(b)) bones.set(b, read(skeleton.get(b)));
-      const got = area(bones.get(b), trees.get(key), reach, { half: o.half, strip: o.strip, tip: o.tip, touch: o.touch, mark, fine: { ultra: 0.8, high: 1.1, lite: 1.6 }[tier], off: { ultra: 0.08, high: 0.1, lite: 0.15 }[tier] });
+      const got = area(bones.get(b), trees.get(key), reach, { half: o.half, face: o.face, rough: o.rough, strip: o.strip, tip: o.tip, touch: o.touch, mark, fine: { ultra: 0.8, high: 1.1, lite: 1.6 }[tier] * (o.rough ? 1.8 : 1), off: { ultra: 0.08, high: 0.1, lite: 0.15 }[tier] * (o.rough ? 2.5 : 1) });
       if (!got) { sizes.push(`${b}: nothing`); continue; }
       sizes.push(`${b} ${got.size.toFixed(0)}`);
       const letter = kind === 'origin' ? 'o' : 'e';
