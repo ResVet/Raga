@@ -1,6 +1,6 @@
 // What the 3D view shows for a quiz station: before the answer, and once it is known.
 import * as THREE from 'three';
-import type { Engine, Tint } from '../engine/Engine';
+import type { Engine, SObj, Tint } from '../engine/Engine';
 import { LAYERS, layerOf, type LayerId } from '../engine/layers';
 import { bonesOf, jointClips, type MotionClip } from '../engine/motion';
 import type { DB } from '../data/db';
@@ -143,8 +143,12 @@ function movementIds(engine: Engine, clip: MotionClip, q: Question, all: boolean
   const work = new Set([...clip.muscles, ...clip.assist, ...clip.stretch]);
   // the bones are never cut off at the edge of the region: a hand is not shown without its arm
   const ids = bonesOf(clip, [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id));
-  if (all) ids.push(...part.filter((id) => engine.objects.get(id)?.layer === 'muscles'));
-  else if (q.type === 'mover') ids.push(...work);
+  if (all) {
+    // the pharynx would hide the small muscles of the larynx
+    const wanted = (o?: SObj) => o?.layer === 'muscles' && (!clip.def.bones || o.rec.path.some((p) => /laryngeal/i.test(p)));
+    ids.push(...part.filter((id) => wanted(engine.objects.get(id))));
+  }
+  if (!all && q.type === 'mover') ids.push(...work);
   return new Set(ids);
 }
 
@@ -284,7 +288,12 @@ export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, p
     if (!clip) return;
     engine.setIsolate(movementIds(engine, clip, { ...q, type: 'mover' }, false));
     engine.motion.setQuiet(false);
-    seeThrough(engine, engine.motion.view(clip)?.fade ?? []);
+    const v = engine.motion.view(clip);
+    if (v) {
+      seeThrough(engine, v.fade);
+      // the panel has grown and left less room
+      engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    }
     return;
   }
   if (q.type === 'case') {
