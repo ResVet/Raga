@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent, type RefObject } from 'react';
 
-export const COMPACT_QUERY = '(max-width: 720px), (max-height: 520px)';
+export const COMPACT_QUERY = '(max-width: 880px), (max-height: 520px)';
 /** A phone held sideways: compact, with room beside the model instead of below it. */
 export const LOW_QUERY = '(max-height: 520px) and (min-width: 560px)';
 

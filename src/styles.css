@@ -2417,6 +2417,7 @@ details.more p {
 }
 .slide {
   width: 100%;
+  min-height: 152px;
   aspect-ratio: 3.3 / 1;
   display: flex;
   overflow: hidden;
@@ -2469,7 +2470,7 @@ details.more p {
 }
 .slide-cover {
   flex: none;
-  height: 78%;
+  height: min(78%, 122px);
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: 3px;
@@ -3454,7 +3455,7 @@ tbody th {
 
 /* ---------------------------------------------------------------- narrower desktops */
 /* where the tools have less room than their names need, the names give way (a phone scrolls them instead) */
-@media (min-width: 721px) and (min-height: 521px) {
+@media (min-width: 881px) and (min-height: 521px) {
   .tray-dock {
     container: dock / inline-size;
   }
@@ -3467,7 +3468,58 @@ tbody th {
     display: none;
   }
 }
-@media (min-width: 721px) and (max-width: 1199px) {
+/* beside an open card the bar of a movement takes two rows: what is playing, and its time line */
+@container dock (max-width: 800px) {
+  .motion-bar {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 5px 10px;
+    padding: 8px 12px 11px 11px;
+  }
+  .mb-title {
+    flex: 1 1 0;
+    min-width: 160px;
+    max-width: none;
+  }
+  .mb-scrub {
+    order: 1;
+    flex: 1 1 calc(100% - 170px);
+  }
+  .mb-speed {
+    order: 2;
+  }
+  .mb-read {
+    gap: 9px;
+  }
+  .rhythm {
+    gap: 4px;
+  }
+  .rhythm i {
+    display: none;
+  }
+  .rhythm b {
+    min-width: 0;
+  }
+  .rhythm b:nth-of-type(2) {
+    order: 1;
+  }
+  .rhythm small:last-child {
+    margin-left: 5px;
+  }
+}
+@container dock (max-width: 556px) {
+  .inst {
+    width: clamp(34px, calc((100cqw - 56px) / 11), 46px);
+  }
+  .mb-loop {
+    display: none;
+  }
+  .motion-bar .gonio {
+    width: 52px;
+    height: 52px;
+  }
+}
+@media (min-width: 881px) and (max-width: 1199px) {
   :root {
     --tag-w: 336px;
   }
@@ -3478,14 +3530,14 @@ tbody th {
     display: none;
   }
 }
-@media (min-width: 721px) and (max-height: 760px) {
+@media (min-width: 881px) and (max-height: 760px) {
   .gauge-end {
     display: none;
   }
 }
 
-/* ---------------------------------------------------------------- phones */
-@media (max-width: 720px), (max-height: 520px) {
+/* ---------------------------------------------------------------- phones, and tablets held upright */
+@media (max-width: 880px), (max-height: 520px) {
   :root {
     --hdr-h: 48px;
   }
@@ -3941,6 +3993,33 @@ tbody th {
   }
   .regions-sheet .bodymap-fig {
     height: max(270px, calc(100dvh - var(--below-hdr) - var(--foot) - 60px));
+  }
+}
+
+/* a tablet held upright: the phone's layout, without stretching it over the whole width */
+@media (min-width: 640px) and (max-width: 880px) and (min-height: 521px) {
+  .sheet {
+    max-width: 640px;
+    margin-inline: auto;
+  }
+  .tray-dock-inner,
+  .motion-bar {
+    max-width: 640px;
+  }
+  .tray-scroll {
+    justify-content: center;
+  }
+  .app[data-clip] {
+    --dock: 142px;
+  }
+  .motion-bar {
+    flex-wrap: nowrap;
+  }
+  .mb-title {
+    flex: 1 1 210px;
+  }
+  .mb-scrub {
+    flex: 1 1 170px;
   }
 }
 

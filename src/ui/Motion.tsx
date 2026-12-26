@@ -441,7 +441,7 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
       </button>
       {!compact && (
         <button
-          className="icon-btn"
+          className="icon-btn mb-loop"
           aria-pressed={loop}
           aria-label={t.loop}
           title={t.loop}
