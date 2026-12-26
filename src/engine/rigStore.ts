@@ -50,6 +50,8 @@ export interface RigStatic {
 export interface TrackData {
   id: string;
   keys: number;
+  /** the last position is the first one again */
+  loop: boolean;
   /** cluster number -> first node in this file */
   moving: Map<number, number>;
   /** cluster number -> segment it moves with as one piece */
@@ -142,7 +144,7 @@ export class RigStore {
 /** Unpacks one track file; `size` holds the node count of every cluster. */
 export function decodeTrack(buf: ArrayBuffer, size: number[]): TrackData {
   const len = new DataView(buf).getUint32(0, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))) as { id: string; keys: number; moving: number[]; rigid: [number, number][]; n: number; enc: number };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))) as { id: string; keys: number; loop?: 1; moving: number[]; rigid: [number, number][]; n: number; enc: number };
   const ref = new Uint8Array(buf.slice(4 + len, 4 + len + head.n));
   const at = 4 + len + head.n + ((4 - ((len + head.n) % 4)) % 4);
   const out = new Uint8Array(head.n * head.keys * 24);
@@ -153,7 +155,7 @@ export function decodeTrack(buf: ArrayBuffer, size: number[]): TrackData {
     moving.set(c, b);
     b += size[c];
   }
-  return { id: head.id, keys: head.keys, moving, rigid: new Map(head.rigid), ref, data: new Int16Array(out.buffer) };
+  return { id: head.id, keys: head.keys, loop: !!head.loop, moving, rigid: new Map(head.rigid), ref, data: new Int16Array(out.buffer) };
 }
 
 const W = new Float64Array(4);
@@ -175,9 +177,10 @@ export function nodeMotion(t: TrackData, node: number, u: number, x: number, y: 
   for (let k = 0; k < 4; k++) {
     const w = W[k];
     if (w === 0) continue;
-    // beyond the ends the curve goes on in a straight line
-    let q = i + k - 1, w1 = w, extra = 0;
-    if (q < 0) {
+    // beyond the ends the curve goes on in a straight line, or a closed cycle starts over
+    let q = i + k - 1, w1 = w, extra = -1;
+    if (t.loop) q = (q + K - 1) % (K - 1);
+    else if (q < 0) {
       q = 0;
       w1 = 2 * w;
       extra = 1;
@@ -186,7 +189,7 @@ export function nodeMotion(t: TrackData, node: number, u: number, x: number, y: 
       w1 = 2 * w;
       extra = K - 2;
     }
-    for (let e = 0; e < (q === i + k - 1 ? 1 : 2); e++) {
+    for (let e = 0; e < (extra < 0 ? 1 : 2); e++) {
       const o = (base + (e ? extra : q)) * 12, v = e ? -w : w1;
       a0 += v * d[o]; a1 += v * d[o + 1]; a2 += v * d[o + 2];
       a3 += v * d[o + 3]; a4 += v * d[o + 4]; a5 += v * d[o + 5];

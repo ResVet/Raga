@@ -10,7 +10,7 @@ import type { Pose } from './skeleton';
 export type JointId =
   | 'scapula' | 'shoulder' | 'elbow' | 'radioulnar' | 'wrist' | 'fingers' | 'thumb'
   | 'hip' | 'knee' | 'ankle' | 'subtalar' | 'toes'
-  | 'spine' | 'neck' | 'jaw' | 'breathing' | 'larynx';
+  | 'spine' | 'neck' | 'jaw' | 'breathing' | 'larynx' | 'body';
 
 export type MovementId =
   | 'flexion' | 'extension' | 'abduction' | 'adduction' | 'medial-rotation' | 'lateral-rotation'
@@ -22,7 +22,8 @@ export type MovementId =
   | 'lateral-flexion' | 'rotation'
   | 'opening' | 'closing' | 'protrusion' | 'laterotrusion'
   | 'inspiration' | 'expiration'
-  | 'vocal-abduction' | 'vocal-adduction' | 'vocal-tension' | 'swallowing';
+  | 'vocal-abduction' | 'vocal-adduction' | 'vocal-tension' | 'swallowing'
+  | 'walking' | 'squatting';
 
 export interface Names {
   la: string;
@@ -61,6 +62,14 @@ export interface MovementDef {
   /** share of the cycle spent on the way out (0.5 unless stated) */
   out?: number;
   seconds?: number;
+  /** a closed cycle that runs on instead of going there and back; the left side is half a cycle behind */
+  loop?: boolean;
+  /** the feet stay on the floor: only in height (walking on the spot) or also in place */
+  ground?: 'height' | 'place';
+  /** when a muscle works, in per cent of the cycle of its own side */
+  work?: Record<string, [number, number][]>;
+  /** parts of the cycle, by their beginning in per cent */
+  phases?: { at: number; name: Names }[];
 }
 
 // ------------------------------------------------------------------ muscle groups
@@ -115,6 +124,34 @@ const TAR = ['external-part-of-thyro-arytenoid-muscle', 'thyro-epiglottic-part-o
 
 const N = (la: string, en: string, id: string): Names => ({ la, en, id });
 const deg = (dof: string, zero = 0, tag?: string): Readout => ({ dof, zero, tag });
+
+/**
+ * Activity of the leg muscles over the walking cycle, simplified from the electromyograms in Perry and Burnfield,
+ * Gait Analysis, 2nd ed.
+ */
+const WALK_WORK: Record<string, [number, number][]> = {
+  'gluteus-maximus-muscle': [[94, 100], [0, 12]],
+  'gluteus-medius-muscle': [[95, 100], [0, 34]],
+  'gluteus-minimus-muscle': [[95, 100], [0, 34]],
+  'tensor-fasciae-latae': [[2, 46]],
+  ...Object.fromEntries(QUAD.slice(1).map((k) => [k, [[88, 100], [0, 17]] as [number, number][]])),
+  'rectus-femoris-muscle': [[55, 67]],
+  ...Object.fromEntries(ILIOPSOAS.map((k) => [k, [[58, 77]] as [number, number][]])),
+  'adductor-longus': [[48, 75]],
+  'adductor-magnus': [[92, 100], [0, 10]],
+  ...Object.fromEntries([BF[0], ...MED_HAM].map((k) => [k, [[79, 100], [0, 8]] as [number, number][]])),
+  [BF[1]]: [[63, 83]],
+  'tibialis-anterior-muscle': [[56, 100], [0, 11]],
+  'extensor-digitorum-longus': [[56, 100], [0, 10]],
+  'extensor-hallucis-longus': [[56, 100], [0, 10]],
+  ...Object.fromEntries(GASTRO.map((k) => [k, [[10, 50]] as [number, number][]])),
+  'soleus-muscle': [[7, 53]],
+  'tibialis-posterior-muscle': [[2, 50]],
+  'fibularis-longus-muscle': [[18, 51]],
+  'fibularis-brevis-muscle': [[18, 51]],
+  'flexor-hallucis-longus': [[24, 54]],
+  'flexor-digitorum-longus': [[14, 54]],
+};
 
 /** Every movement, joint by joint, in the order in which the Motion panel lists them. */
 export const MOVEMENTS: MovementDef[] = [
@@ -275,6 +312,22 @@ export const MOVEMENTS: MovementDef[] = [
     prime: CT, assist: [], anta: TAR, name: N('Tensio plicarum vocalium', 'Tensing the vocal folds', 'Menegangkan plika vokalis') },
   { joint: 'larynx', movement: 'swallowing', track: 'la-swallow', from: 0, to: 1, show: [{ dof: 'swallow', unit: '%' }], view: [-1, 0.05, 0.7], both: true, seconds: 2.4,
     prime: ['mylohyoid-muscle', ...DIGASTRIC, 'stylohyoid-muscle', 'geniohyoid-muscle', 'thyrohyoid-muscle'], assist: ['stylopharyngeus-muscle', 'palatopharyngeus-muscle'], anta: INFRAHYOID, name: N('Elevatio laryngis', 'Swallowing', 'Menelan') },
+
+  // ---------------------------------------------------------------- everyday movements
+  { joint: 'body', movement: 'walking', track: 'fx-walk', from: 0, to: 1, show: [deg('hip.flex', 0, 'coxa'), deg('kn.flex', 0, 'genu'), deg('an.flex', 0, 'talus')], view: [-1, 0.06, 0.62], both: true, loop: true, ground: 'height', seconds: 2.4,
+    prime: Object.keys(WALK_WORK), assist: [], anta: [], work: WALK_WORK, name: N('Ambulatio', 'Walking', 'Berjalan'),
+    phases: [
+      { at: 0, name: N('Tactus initialis', 'Initial contact', 'Kontak awal') },
+      { at: 2, name: N('Responsio oneris', 'Loading response', 'Penerimaan beban') },
+      { at: 12, name: N('Statio media', 'Mid stance', 'Tumpuan tengah') },
+      { at: 31, name: N('Statio terminalis', 'Terminal stance', 'Tumpuan akhir') },
+      { at: 50, name: N('Prae-oscillatio', 'Pre-swing', 'Praayun') },
+      { at: 62, name: N('Oscillatio initialis', 'Initial swing', 'Ayunan awal') },
+      { at: 75, name: N('Oscillatio media', 'Mid swing', 'Ayunan tengah') },
+      { at: 87, name: N('Oscillatio terminalis', 'Terminal swing', 'Ayunan akhir') },
+    ] },
+  { joint: 'body', movement: 'squatting', track: 'fx-squat', from: 0, to: 115, show: [deg('kn.flex', 0, 'genu'), deg('hip.flex', 0, 'coxa'), deg('an.flex', 0, 'talus')], view: [-1, 0.08, 0.62], both: true, ground: 'place', seconds: 4,
+    prime: [...QUAD, 'gluteus-maximus-muscle'], assist: ['adductor-magnus', HAM[0], ...MED_HAM, 'soleus-muscle', ...ERECTOR], anta: [], name: N('Genua flectere', 'Squat', 'Jongkok') },
 ];
 
 export const JOINT_NAMES: Record<JointId, Names> = {
@@ -295,6 +348,7 @@ export const JOINT_NAMES: Record<JointId, Names> = {
   jaw: N('Articulatio temporomandibularis', 'Jaw joint', 'Sendi rahang'),
   breathing: N('Respiratio', 'Breathing', 'Pernapasan'),
   larynx: N('Larynx', 'Larynx', 'Laring'),
+  body: N('Corpus totum', 'Whole body', 'Seluruh tubuh'),
 };
 
 /** Groups of the Motion panel. */
@@ -303,6 +357,7 @@ export const JOINT_GROUPS: { id: string; en: string; idn: string; joints: JointI
   { id: 'lower', en: 'Lower limb', idn: 'Ekstremitas bawah', joints: ['hip', 'knee', 'ankle', 'subtalar', 'toes'] },
   { id: 'trunk', en: 'Trunk and breathing', idn: 'Badan dan napas', joints: ['spine', 'breathing'] },
   { id: 'head', en: 'Head and neck', idn: 'Kepala dan leher', joints: ['neck', 'jaw', 'larynx'] },
+  { id: 'body', en: 'Everyday movements', idn: 'Gerakan sehari-hari', joints: ['body'] },
 ];
 
 export interface MuscleEntry {

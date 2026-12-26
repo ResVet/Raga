@@ -26,7 +26,7 @@ const mirrorBone = (b) => b.replace(/-([lr])$/, (_, c) => (c === 'l' ? '-r' : '-
 const SWAPPED = ['procerus-muscle-o', 'rectus-posterior-minor-capitis-muscle-o', 'rectus-posterior-major-capitis-muscle-o', 'rectus-lateralis-capitis-muscle-o', 'rectus-anterior-capitis-muscle-o', 'rectus-anterior-capitis-muscle-e',
   'scalenus-anterior-muscle-e', 'scalenus-anterior-muscle-e1', 'scalenus-anterior-muscle-e2', 'scalenus-medius-muscle-e', 'scalenus-medius-muscle-e1', 'scalenus-posterior-muscle-e', 'piriformis-muscle-o', 'serratus-anterior-muscle-e2'];
 // 3: only the right one is there, and it is called left
-const LONE = ['serratus-posterior-inferior-muscle-e', 'serratus-posterior-inferior-muscle-e1', 'serratus-posterior-inferior-muscle-e2', 'serratus-posterior-inferior-muscle-e3',
+const LONE = ['procerus-muscle-e', 'serratus-posterior-inferior-muscle-e', 'serratus-posterior-inferior-muscle-e1', 'serratus-posterior-inferior-muscle-e2', 'serratus-posterior-inferior-muscle-e3',
   'serratus-posterior-superior-muscle-e', 'serratus-posterior-superior-muscle-e1', 'serratus-posterior-superior-muscle-e2', 'serratus-posterior-superior-muscle-e3',
   'serratus-anterior-muscle-e1', 'serratus-anterior-muscle-e8', 'short-head-of-biceps-brachii-o', 'pectineus-muscle-e', 'short-head-of-biceps-femoris-e', 'piriformis-muscle-e', 'pronator-quadratus-o', 'pronator-quadratus-e',
   'plantar-interossei-muscles-o', 'plantar-interossei-muscles-o1', 'plantar-interossei-muscles-o2', 'plantar-interossei-muscles-e', 'plantar-interossei-muscles-e1', 'plantar-interossei-muscles-e2'];

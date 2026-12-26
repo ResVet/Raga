@@ -98,7 +98,7 @@ for (const t of TRACKS) {
     }
     parts[p.name] = res;
   }
-  const keys = Array.from({ length: t.keys }, (_, k) => skel.solve(poseAt(t.way, k / (t.keys - 1))));
+  const keys = Array.from({ length: t.keys }, (_, k) => skel.solve(poseAt(t.way, k / (t.keys - 1), t.loop)));
   const inv = keys.map((M) => segs.map((s) => invert(M.get(s))));
   const moving = [], rigid = [], refs = [];
   const rows = [];
@@ -119,7 +119,6 @@ for (const t of TRACKS) {
       const x = [c.pos[i * 3] / POS_Q, c.pos[i * 3 + 1] / POS_Q, c.pos[i * 3 + 2] / POS_Q];
       // the segment in whose frame this node moves least
       let best = 0, bv = Infinity;
-      const loc = segs.map(() => null);
       for (let s = 0; s < segs.length; s++) {
         let e = 0;
         for (let k = 0; k < t.keys && e < bv; k++) {
@@ -130,10 +129,14 @@ for (const t of TRACKS) {
         }
         if (e < bv) { bv = e; best = s; }
       }
-      void loc;
       refs.push(best);
+      const loc = Array.from({ length: t.keys }, (_, k) => mul(inv[k][best], mat(k, i)));
+      if (t.loop) { // both ends show the same moment but were reached on different ways: share out the difference
+        const d = loc[t.keys - 1].map((v, q) => v - loc[0][q]);
+        loc.forEach((l, k) => { for (let q = 0; q < 12; q++) l[q] -= d[q] * (k / (t.keys - 1) - 0.5); });
+      }
       for (let k = 0; k < t.keys; k++) {
-        const l = mul(inv[k][best], mat(k, i));
+        const l = loc[k];
         const row = new Int16Array(12);
         for (let a = 0; a < 3; a++) {
           for (let b = 0; b < 3; b++) row[a * 3 + b] = Math.max(-32767, Math.min(32767, Math.round(l[a * 4 + b] * LIN_Q)));
@@ -148,7 +151,7 @@ for (const t of TRACKS) {
   const flat = new Int16Array(rows.length * 12);
   rows.forEach((r, i) => flat.set(r, i * 12));
   const enc = rows.length ? MeshoptEncoder.encodeVertexBuffer(new Uint8Array(flat.buffer), rows.length, 24) : new Uint8Array(0);
-  const head = Buffer.from(JSON.stringify({ v: 1, id: t.id, keys: t.keys, moving, rigid, n: rows.length / t.keys, enc: enc.length }));
+  const head = Buffer.from(JSON.stringify({ v: 1, id: t.id, keys: t.keys, ...(t.loop ? { loop: 1 } : {}), moving, rigid, n: rows.length / t.keys, enc: enc.length }));
   const pad = Buffer.alloc((4 - ((head.length + refs.length) % 4)) % 4);
   const len = Buffer.alloc(4); len.writeUInt32LE(head.length);
   const file = Buffer.concat([len, head, Buffer.from(Uint8Array.from(refs)), pad, Buffer.from(enc)]);

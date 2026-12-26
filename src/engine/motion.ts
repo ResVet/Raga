@@ -58,6 +58,10 @@ const trackById = new Map(TRACKS.map((t) => [t.id, t]));
 const PACKS: PackId[] = ['skeleton', 'muscles'];
 // right shoulder blade of the model at rest: from the medial end of its spine to the acromion, and the normal of its body
 const BLADE_X = [-0.829, 0.397, 0.394], BLADE_N = [-0.376, 0.1264, -0.918];
+// points of the right sole that can touch the floor, at rest: heel, ball of the big and of the little toe, big toe, third toe
+const SOLE: [string, number, number, number][] = [
+  ['foot', -0.0675, 0.0114, -0.0673], ['foot', -0.0774, 0.0106, 0.0716], ['foot', -0.1275, 0.0099, 0.0491], ['td1', -0.076, 0.0099, 0.1168], ['td3', -0.1201, 0.0095, 0.1277],
+];
 const FADE = 0.55; // seconds to pass from one movement to the next
 
 // ------------------------------------------------------------------ clips
@@ -91,7 +95,7 @@ function build(db: DB, def: MovementDef, side: Half, opt: { limit?: number; only
   const track = trackById.get(def.track)!;
   const dof = def.show[0].dof;
   const to = opt.limit !== undefined ? opt.limit * Math.sign(def.to - def.from || 1) : def.to;
-  let range: [number, number] = [placeOf(track, dof, def.from), placeOf(track, dof, to)];
+  let range: [number, number] = def.loop ? [0, 1] : [placeOf(track, dof, def.from), placeOf(track, dof, to)];
   if (def.sided && side === 'l') range = [1 - range[0], 1 - range[1]];
   const all = !!def.both && !def.sided;
   const muscles = opt.only ?? idsFor(db, def.prime, side, all);
@@ -99,6 +103,7 @@ function build(db: DB, def: MovementDef, side: Half, opt: { limit?: number; only
   const rest = (keys: string[]) => idsFor(db, keys, side, all).filter((i) => !mus.has(i));
   const j = JOINT_NAMES[def.joint];
   const low = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  const where = (s: string) => (def.joint === 'body' ? '' : `, ${low(s)}`);
   return {
     id: opt.id ?? `${def.joint}-${def.movement}-${side}`,
     side,
@@ -110,7 +115,7 @@ function build(db: DB, def: MovementDef, side: Half, opt: { limit?: number; only
     assist: opt.only ? [] : rest(def.assist),
     stretch: rest(def.anta),
     range,
-    label: { la: `${def.name.la}, ${low(j.la)}`, en: `${def.name.en}, ${low(j.en)}`, id: `${def.name.id}, ${low(j.id)}` },
+    label: { la: def.name.la + where(j.la), en: def.name.en + where(j.en), id: def.name.id + where(j.id) },
     packs: PACKS,
     solo: !!opt.only,
   };
@@ -234,6 +239,8 @@ export class Motion {
   private skel: Skeleton | null = null;
   private track: TrackData | null = null;
   private def: Track | null = null;
+  /** the last clip that stood on the floor, while it fades out */
+  private floor: MotionClip | null = null;
   private clip: MotionClip | null = null;
   private halves: Record<Half, HalfState> | null = null;
 
@@ -257,7 +264,7 @@ export class Motion {
   private bases = new Map<string, number>();
   private tex: THREE.DataTexture | null = null;
   private texData = new Float32Array(0);
-  private looks: { o: SObj; work: number; give: number }[] = [];
+  private looks: { o: SObj; work: number; give: number; when?: [number, number][] }[] = [];
   private poseNo = 0;
   private skinCache = new WeakMap<THREE.Mesh, { no: number; p: Float32Array; n: Float32Array | null }>();
 
@@ -361,13 +368,12 @@ export class Motion {
     return () => this.tickL.delete(cb);
   }
 
-  /** Where to look from, and at what: the muscles of the clip along the whole movement. */
+  /** Where to look from, and at what: the prime movers and the bones they move, along the whole movement. */
   view(clip: MotionClip): { box: THREE.Box3; dir: THREE.Vector3 } | null {
     const st = this.st, skel = this.skel;
     if (!st || !skel) return null;
     const box = new THREE.Box3();
     const p = new THREE.Vector3();
-    const ids = new Set([...clip.muscles, ...clip.assist, ...clip.stretch]);
     const add = (id: string, m: ArrayLike<number> | null) => {
       const o = this.host.objects.get(id);
       if (!o) return;
@@ -377,14 +383,13 @@ export class Motion {
         box.expandByPoint(p);
       }
     };
-    const tr = trackById.get(clip.def.track)!;
-    const solo = clip.solo ? new Set(clip.muscles) : ids;
-    void this.store.track(clip.def.track).then(() => undefined).catch(() => undefined);
-    for (const id of solo) add(id, null);
+    // the muscles that make the movement; helpers and antagonists may lie out of the picture
+    for (const id of clip.muscles) add(id, null);
     // the bones that these muscles pull on, at the start, half way and at the end
     const segs = new Set<string>();
     for (const x of [clip.range[0], (clip.range[0] + clip.range[1]) / 2, clip.range[1]]) {
-      const M = skel.solve(this.sided(poseAt(tr.way, x), clip));
+      const M = skel.solve(this.poseOf(clip, x));
+      this.stand(M, clip);
       for (const [bone, seg] of skel.boneSeg) {
         const m = M.get(seg)!;
         if (still(m)) continue;
@@ -616,7 +621,7 @@ export class Motion {
       S.snaps = snaps;
       S.active = all;
     }
-    const goal = clip && def ? this.sided(poseAt(def.way, clip.range[0]), clip) : {};
+    const goal = clip && def ? this.poseOf(clip, clip.range[0]) : {};
     let far = 0;
     for (const k of new Set([...Object.keys(this.pose), ...Object.keys(goal)])) far = Math.max(far, Math.abs((this.pose[k] ?? 0) - (goal[k] ?? 0)));
     this.fade = Math.min(1.1, FADE * (0.7 + far / 110));
@@ -626,6 +631,7 @@ export class Motion {
     this.def = def;
     this.clearLooks();
     this.widen(clip);
+    this.floor = clip ? null : this.clip?.def.ground ? this.clip : null;
     this.clip = clip;
     if (clip) this.setLooks(clip);
     this.dirty = true;
@@ -665,10 +671,14 @@ export class Motion {
     return !!clip && this.sides(clip).includes(h);
   }
 
-  /** Writes the angles of a track for the side of the clip; trunk movements have no side. */
-  private sided(p: Pose, clip: MotionClip): Pose {
+  /** Pose of a clip at a place on its track, with the side written in front of the angles where it matters. */
+  private poseOf(clip: MotionClip, u: number): Pose {
+    const tr = trackById.get(clip.def.track)!;
+    const p = poseAt(tr.way, u, tr.loop);
+    const on = (s: Half, q: Pose) => Object.entries(q).map(([k, v]) => [`${s}/${k}`, v] as const);
+    if (tr.loop) return Object.fromEntries([...on('r', p), ...on('l', poseAt(tr.way, u + 0.5, true))]);
     if (clip.def.both) return p;
-    return Object.fromEntries(Object.entries(p).map(([k, v]) => [`${clip.side}/${k}`, v]));
+    return Object.fromEntries(on(clip.side, p));
   }
 
   // ---------------------------------------------------------------- posing
@@ -676,9 +686,10 @@ export class Motion {
     this.tickL.forEach((f) => f());
   }
 
-  /** How far the movement has gone at the present place in the cycle: out and back, easing at both ends. */
+  /** How far the movement has gone at the present place in the cycle: out and back, easing at both ends, or round. */
   private progress() {
     const o = this.clip?.def.out ?? 0.5, t = this.t;
+    if (this.clip?.def.loop) return t;
     const x = t < o ? t / o : 1 - (t - o) / (1 - o);
     return 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
   }
@@ -689,9 +700,9 @@ export class Motion {
     let goal: Pose = {};
     if (c && this.def) {
       const u = c.range[0] + (c.range[1] - c.range[0]) * p;
-      goal = this.sided(poseAt(this.def.way, u), c);
+      goal = this.poseOf(c, u);
       this.halves!.r.u = u;
-      this.halves!.l.u = this.def.twoSided ? 1 - u : u;
+      this.halves!.l.u = this.def.loop ? (u + 0.5) % 1 : this.def.twoSided ? 1 - u : u;
     }
     if (e >= 1) this.pose = goal;
     else {
@@ -703,20 +714,28 @@ export class Motion {
       this.pose = out;
     }
     const rise = c ? ease(Math.min(1, this.w)) * (0.55 + 0.45 * ease(Math.min(1, p * 2.2))) : 1 - e;
-    for (const l of this.looks)
+    for (const l of this.looks) {
+      // muscles that take turns: strong inside their part of the cycle, fading over a few per cent at its ends
+      let part = 1;
+      if (l.when) {
+        const at = (this.halves![l.o.rec.side === 'l' ? 'l' : 'r'].u % 1) * 100;
+        part = 0;
+        for (const [a, b] of l.when) part = Math.max(part, Math.min(1, Math.max(0, Math.min(at - a, b - at) / 3 + 0.5)), a === 0 && at > 97 ? (at - 97) / 6 : 0, b === 100 && at < 3 ? (3 - at) / 6 : 0);
+      }
       for (const m of l.o.mats) {
         const org = (m as TissueMaterial).userData.org;
         if ((m as TissueMaterial).userData.kind !== 'muscle' && (m as TissueMaterial).userData.kind !== 'myocardium') continue;
-        org.uContract.value = l.work * rise;
+        org.uContract.value = l.work * (l.when ? part * ease(Math.min(1, this.w)) : rise);
         org.uStretch.value = l.give * rise;
       }
+    }
   }
 
   private setLooks(clip: MotionClip) {
     const add = (ids: string[], work: number, give: number) => {
       for (const id of ids) {
         const o = this.host.objects.get(id);
-        if (o) this.looks.push({ o, work, give });
+        if (o) this.looks.push({ o, work, give, when: clip.def.work?.[o.rec.k] });
       }
     };
     add(clip.muscles, 1, 0);
@@ -736,7 +755,7 @@ export class Motion {
   private allocate() {
     const st = this.st!, skel = this.skel!, H = this.halves!, objs = this.host.objects;
     this.release();
-    const none: TrackData = { id: '', keys: 1, moving: new Map(), rigid: new Map(), ref: new Uint8Array(0), data: new Int16Array(0) };
+    const none: TrackData = { id: '', keys: 1, loop: false, moving: new Map(), rigid: new Map(), ref: new Uint8Array(0), data: new Int16Array(0) };
     const list = this.structures(st, none, [], { r: H.r.active, l: H.l.active });
     this.bases.clear();
     let n = 0;
@@ -885,12 +904,30 @@ export class Motion {
     o.root.updateMatrixWorld(true);
   }
 
+  /** Moves the whole body so that the feet stay on the floor, in height or also in place. */
+  private stand(M: Map<string, Mat>, clip: MotionClip, share = 1) {
+    const how = clip.def.ground;
+    if (!how) return;
+    let low = Infinity, z = 0;
+    for (const s of ['r', 'l'] as const) for (const [seg, x, y0, z0] of SOLE) {
+      const m = M.get(`${seg}-${s}`)!, q = s === 'l' ? -x : x;
+      low = Math.min(low, m[4] * q + m[5] * y0 + m[6] * z0 + m[7] - y0);
+      if (seg === 'foot') z += (m[8] * q + m[9] * y0 + m[10] * z0 + m[11] - z0) / 6;
+    }
+    for (const m of M.values()) {
+      m[7] -= low * share;
+      if (how === 'place') m[11] -= z * share;
+    }
+  }
+
   private L = new Float64Array(12);
   private applyPose() {
     const st = this.st, skel = this.skel, H = this.halves;
     if (!st || !skel || !H) return;
     ACCENT.fire.value = this.fire;
     skel.solve(this.pose, this.M);
+    if (this.clip) this.stand(this.M, this.clip, ease(this.w));
+    else if (this.floor && this.w < 1) this.stand(this.M, this.floor, 1 - ease(this.w));
     st.segs.forEach((id, i) => {
       H.r.T[i] = this.M.get(id)!;
       H.l.T[i] = mirrored(this.M.get(otherSide(id))!);

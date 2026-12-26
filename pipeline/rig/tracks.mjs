@@ -41,7 +41,7 @@ function write(file, poses, keys) {
 for (const t of TRACKS) {
   if (only.length && !only.includes(t.id)) continue;
   const at = Array.from({ length: t.keys }, (_, k) => k / (t.keys - 1));
-  const ks = at.map((x) => poseAt(t.way, x));
+  const ks = at.map((x) => poseAt(t.way, x, t.loop));
   // the stored position closest to rest is where the walk begins
   let z = 0; ks.forEach((p, k) => { if (total(p) < total(ks[z]) - 1e-6) z = k; });
   const parts = [];

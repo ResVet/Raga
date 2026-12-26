@@ -779,6 +779,7 @@ export default function App() {
       onMuscle={onKey}
       current={loadedClip}
       loadingId={loadingClip}
+      player={player}
     />
   );
 

@@ -1788,6 +1788,17 @@ details.more p {
   stroke-width: 1.8;
   stroke-linecap: round;
 }
+.fan-stance,
+.fan-swing {
+  stroke: var(--nucleus);
+  stroke-width: 4;
+}
+.fan-swing {
+  stroke: rgba(210, 203, 242, 0.34);
+}
+.move[aria-pressed='true'] .fan-stance {
+  stroke: var(--eosin);
+}
 .move[aria-pressed='true'] .fan-area {
   fill: rgba(255, 93, 143, 0.4);
 }
@@ -1843,6 +1854,79 @@ details.more p {
 .role li small {
   font-size: 12px;
   color: var(--ink-2);
+}
+
+/* activity of the muscles over a cycle: one lane each, the line shows the present moment */
+.timeline {
+  --at: 0%;
+  --name: 46%;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--rule);
+}
+.timeline h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.lane-head {
+  display: flex;
+  margin-left: var(--name);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.timeline ul {
+  position: relative;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.timeline li {
+  display: grid;
+  grid-template-columns: var(--name) 1fr;
+  align-items: center;
+  min-height: 25px;
+}
+.timeline li button {
+  overflow: hidden;
+  padding: 2px 10px 2px 0;
+  font-size: 14px;
+  line-height: 1.25;
+  text-align: left;
+  color: var(--ink-2);
+}
+.timeline li.on button {
+  color: var(--ink-0);
+}
+.timeline li button:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.lane {
+  position: relative;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(210, 203, 242, 0.16) 62%, rgba(210, 203, 242, 0.07) 62%);
+}
+.lane i {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 5px;
+  background: var(--work);
+  opacity: 0.55;
+}
+.timeline li.on .lane i {
+  opacity: 1;
+}
+.lane::after {
+  content: '';
+  position: absolute;
+  left: var(--at);
+  top: -9px;
+  bottom: -9px;
+  width: 1.5px;
+  background: var(--ink-0);
+  opacity: 0.75;
 }
 
 /* ---------------------------------------------------------------- dock: motion bar and instrument tray */
@@ -2001,6 +2085,14 @@ details.more p {
   stroke-width: 2.6;
   stroke-linecap: round;
 }
+.gonio-stance,
+.gonio-swing {
+  stroke: var(--eosin);
+  stroke-width: 5;
+}
+.gonio-swing {
+  stroke: rgba(210, 203, 242, 0.34);
+}
 .gonio-pin {
   fill: var(--hema-1);
   stroke: var(--ink-0);
@@ -2018,6 +2110,15 @@ details.more p {
   line-height: 1.3;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.mb-phase::before {
+  content: ': ';
+}
+.mb-phase {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-style: normal;
+  color: var(--ink-1);
 }
 .mb-read {
   display: flex;

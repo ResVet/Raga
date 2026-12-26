@@ -18,6 +18,8 @@ export interface Track {
   twoSided?: boolean;
   /** the trunk itself moves, so the closed chest wall used for arm movements does not apply */
   trunk?: boolean;
+  /** a closed cycle: the end is the beginning, and the left side runs half a cycle behind the right */
+  loop?: boolean;
 }
 
 /** Way through the anatomical position: from `a` to `b`, with the position of rest placed by the size of the angles. */
@@ -26,6 +28,23 @@ const through = (a: Pose, b: Pose): Track['way'] => {
   return [[0, a], [Math.round((size(a) / (size(a) + size(b))) * 1e4) / 1e4, {}], [1, b]];
 };
 const line = (a: Pose, b: Pose): Track['way'] => [[0, a], [1, b]];
+
+/**
+ * One walking cycle of the right leg in steps of five per cent, from heel contact to heel contact. Joint angles
+ * of normal gait at a free pace after Perry and Burnfield (Gait Analysis, 2nd ed.) and Winter (Biomechanics and
+ * Motor Control of Human Movement, 4th ed.). The arm of a side swings against its leg.
+ */
+const WALK: Track['way'] = (() => {
+  const hip = [30, 29, 25, 20, 14, 8, 3, -2, -6, -9, -10, -7, 0, 9, 18, 26, 31, 33, 32.5, 31];
+  const knee = [4, 11, 17, 18, 15, 11, 8, 6, 5, 7, 13, 24, 39, 53, 60, 58, 46, 29, 12, 3];
+  const ankle = [0, -5, -3, 1, 4, 6, 8, 9.5, 10.5, 10, 6, -4, -15, -16, -9, -3, 0, 1, 1, 0.5];
+  const toes = [9, 3, 0, 0, 0, 0, 0, 1, 4, 11, 20, 28, 22, 9, 5, 7, 9, 11, 13, 13];
+  const at = (i: number): Pose => {
+    const k = i % 20, c = Math.cos((k / 20) * 2 * Math.PI);
+    return { 'hip.flex': hip[k], 'kn.flex': knee[k], 'an.flex': ankle[k], 'to.mtp': -toes[k], 'gt.mtp': -toes[k] * 1.1, 'sh.flex': -3 - 15 * c, 'sh.abd': 3, 'el.flex': 22 - 8 * c };
+  };
+  return Array.from({ length: 21 }, (_, i) => [i / 20, at(i)] as [number, Pose]);
+})();
 
 export const TRACKS: Track[] = [
   // shoulder
@@ -80,10 +99,21 @@ export const TRACKS: Track[] = [
   { id: 'la-abd', trunk: true, way: through({ 'lar.abd': -12 }, { 'lar.abd': 26 }), keys: 6 },
   { id: 'la-tilt', trunk: true, way: line({}, { 'lar.tilt': 12 }), keys: 4 },
   { id: 'la-swallow', trunk: true, way: line({}, { swallow: 1 }), keys: 5 },
+  // whole body
+  { id: 'fx-walk', loop: true, way: WALK, keys: 21 },
+  { id: 'fx-squat', way: line({}, { 'pel.tilt': 32, 'hip.flex': 117, 'kn.flex': 115, 'an.flex': 30, 'sh.flex': 72, 'el.flex': 12 }), keys: 12 },
 ];
 
-/** Pose at a position on a track. */
-export function poseAt(way: Track['way'], t: number): Pose {
+/** Pose at a position on a track. Closed cycles are given at even steps and run through them in a smooth curve. */
+export function poseAt(way: Track['way'], t: number, loop = false): Pose {
+  if (loop) {
+    const n = way.length - 1, f = (t - Math.floor(t)) * n, i = Math.floor(f) % n, s = f - Math.floor(f);
+    const P = [way[(i + n - 1) % n][1], way[i][1], way[(i + 1) % n][1], way[(i + 2) % n][1]];
+    const w = [-0.5 * s + s * s - 0.5 * s ** 3, 1 - 2.5 * s * s + 1.5 * s ** 3, 0.5 * s + 2 * s * s - 1.5 * s ** 3, -0.5 * s * s + 0.5 * s ** 3];
+    const out: Pose = {};
+    for (const k of Object.keys(P[1])) out[k] = P.reduce((v, p, q) => v + w[q] * (p[k] ?? 0), 0);
+    return out;
+  }
   if (t <= way[0][0]) return { ...way[0][1] };
   for (let i = 1; i < way.length; i++) {
     if (t > way[i][0]) continue;

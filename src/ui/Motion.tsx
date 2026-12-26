@@ -14,7 +14,7 @@ const NODES: Record<JointId, [number, number]> = {
   jaw: [60, 25.5], neck: [60, 34.5], larynx: [60, 43.5],
   scapula: [47.2, 49], shoulder: [36.4, 51.5], breathing: [60, 70], spine: [60, 97],
   elbow: [31.6, 91], radioulnar: [28.6, 107.5], wrist: [25.4, 128.5], thumb: [18.4, 139], fingers: [25.4, 151],
-  hip: [47.6, 121.5], knee: [48.6, 174.5], ankle: [51.6, 211.5], subtalar: [53.4, 221], toes: [47.4, 230.5],
+  body: [60, 117.5], hip: [47.6, 121.5], knee: [48.6, 174.5], ankle: [51.6, 211.5], subtalar: [53.4, 221], toes: [47.4, 230.5],
 };
 const LIMBS: JointId[][] = [
   ['neck', 'spine'], ['neck', 'scapula', 'shoulder', 'elbow', 'radioulnar', 'wrist', 'fingers'], ['wrist', 'thumb'],
@@ -62,11 +62,25 @@ function sector(c: number, r: number, a: number, b: number) {
   const wide = Math.abs(b - a) > 180 ? 1 : 0;
   return `M${c} ${c}L${dial(c, r, a)}A${r} ${r} 0 ${wide} ${b > a ? 0 : 1} ${dial(c, r, b)}Z`;
 }
-const angular = (d: MovementDef) => d.show[0].unit !== '%';
+const angular = (d: MovementDef) => d.show[0].unit !== '%' && !d.loop;
+const STANCE = 0.62; // share of the walking cycle in which the foot is on the floor
+/** Arc on a clock face, from the top, clockwise; `a` and `b` in turns. */
+const arc = (c: number, r: number, a: number, b: number) => {
+  const at = (t: number) => `${(c + r * Math.sin(2 * Math.PI * t)).toFixed(2)} ${(c - r * Math.cos(2 * Math.PI * t)).toFixed(2)}`;
+  return `M${at(a)}A${r} ${r} 0 ${b - a > 0.5 ? 1 : 0} 1 ${at(b)}`;
+};
 const ends = (d: MovementDef): [number, number] => [d.from - (d.show[0].zero ?? 0), d.to - (d.show[0].zero ?? 0)];
 
 /** Small drawing of a range of movement. */
 function Fan({ def, flip }: { def: MovementDef; flip: boolean }) {
+  if (def.loop) {
+    return (
+      <svg viewBox="0 0 36 36" className="fan" aria-hidden="true">
+        <path d={arc(18, 14, 0, STANCE)} className="fan-stance" />
+        <path d={arc(18, 14, STANCE + 0.03, 0.97)} className="fan-swing" />
+      </svg>
+    );
+  }
   if (!angular(def)) {
     return (
       <svg viewBox="0 0 36 36" className="fan" aria-hidden="true">
@@ -107,6 +121,7 @@ export function MotionPanel(p: {
   onMuscle: (key: string) => void;
   current: MotionClip | null;
   loadingId: string | null;
+  player: Motion | null;
 }) {
   const { t, settings } = useApp();
   const lang = settings.lang;
@@ -158,7 +173,7 @@ export function MotionPanel(p: {
           </ul>
         </div>
       </div>
-      {p.current && <Roles clip={p.current} onMuscle={p.onMuscle} />}
+      {p.current && (p.current.def.work && p.player ? <Timeline clip={p.current} side={p.side} player={p.player} onMuscle={p.onMuscle} /> : <Roles clip={p.current} onMuscle={p.onMuscle} />)}
     </div>
   );
 }
@@ -199,6 +214,56 @@ export function Roles({ clip, onMuscle }: { clip: MotionClip; onMuscle: (key: st
   );
 }
 
+/** Activity of every muscle over a closed cycle, with a line at the present moment. */
+function Timeline({ clip, side, player, onMuscle }: { clip: MotionClip; side: Side; player: Motion; onMuscle: (key: string) => void }) {
+  const { db, t } = useApp();
+  const box = useRef<HTMLElement>(null);
+  const work = clip.def.work!;
+  // in the order in which they set in; a muscle that is at work across the end of the cycle begins before zero
+  const begin = (w: [number, number][]) => { const last = w.find((x) => x[1] === 100); return last && w.some((x) => x[0] === 0) ? last[0] - 100 : Math.min(...w.map((x) => x[0])); };
+  const rows = Object.entries(work).sort((a, b) => begin(a[1]) - begin(b[1]));
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const lanes = [...el.querySelectorAll<HTMLElement>('li')];
+    const read = () => {
+      const s = player.state();
+      if (!s.clip) return;
+      const at = ((s.t + (side === 'l' ? 0.5 : 0)) % 1) * 100;
+      el.style.setProperty('--at', `${at.toFixed(1)}%`);
+      lanes.forEach((li) => {
+        const on = work[li.dataset.k!].some(([a, b]) => at >= a && at <= b);
+        if (on !== li.classList.contains('on')) li.classList.toggle('on', on);
+      });
+    };
+    read();
+    return player.onTick(read);
+  }, [player, side, work]);
+  return (
+    <section className="timeline" ref={box} aria-label={t.timeline}>
+      <h3>{t.timeline}</h3>
+      <div className="lane-head" aria-hidden="true">
+        <span style={{ width: `${STANCE * 100}%` }}>{t.stance}</span>
+        <span>{t.swing}</span>
+      </div>
+      <ul>
+        {rows.map(([k, w]) => (
+          <li key={k} data-k={k}>
+            <button className="latin" onClick={() => onMuscle(k)}>
+              {db.latin(k)}
+            </button>
+            <span className="lane" role="img" aria-label={w.map(([a, b]) => `${a}-${b}%`).join(', ')}>
+              {w.map(([a, b]) => (
+                <i key={a} style={{ left: `${a}%`, width: `${b - a}%` }} />
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 // ------------------------------------------------------------------ bar
 const SPEEDS = [0.5, 1, 2];
 const TICKS = Array.from({ length: 24 }, (_, i) => i * 15);
@@ -219,6 +284,7 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
   const blade = useRef<HTMLElement>(null);
   const bone = useRef<HTMLElement>(null);
   const split = useRef<HTMLElement>(null);
+  const phase = useRef<HTMLSpanElement>(null);
   const scrubbing = useRef(false);
   const flip = clip.side === 'l' ? -1 : 1;
   const deg = angular(def);
@@ -234,7 +300,12 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
         const el = outs.current[i];
         if (el) el.textContent = def.show[i]?.unit === '%' ? `${Math.round(Math.abs(v) * 100)}%` : `${Math.round(Math.abs(v))}°`;
       });
-      arm.current?.setAttribute('transform', `rotate(${(-flip * (s.angles[0] ?? 0)).toFixed(1)} 30 30)`);
+      arm.current?.setAttribute('transform', `rotate(${(def.loop ? s.t * 360 : -flip * (s.angles[0] ?? 0)).toFixed(1)} 30 30)`);
+      if (phase.current && def.phases) {
+        const at = ((s.t + (clip.side === 'l' ? 0.5 : 0)) % 1) * 100;
+        const name = [...def.phases].reverse().find((q) => at >= q.at)?.name[lang] ?? '';
+        if (phase.current.textContent !== name) phase.current.textContent = name;
+      }
       const r = hasRhythm ? player.rhythm() : null;
       if (r && blade.current && bone.current && split.current) {
         blade.current.textContent = `${Math.round(r.scapula)}°`;
@@ -245,7 +316,7 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
     };
     read();
     return player.onTick(read);
-  }, [player, clip, def, flip, hasRhythm]);
+  }, [player, clip, def, flip, hasRhythm, lang]);
 
   // the player outlives this bar: start from the settings that are shown
   useEffect(() => {
@@ -268,6 +339,16 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
       <button className="mb-play" onClick={toggle} aria-label={playing ? t.pause : t.play}>
         {playing ? <IconPause /> : <IconPlay />}
       </button>
+      {def.loop && (
+        <svg viewBox="0 0 60 60" className="gonio" aria-hidden="true">
+          <path d={arc(30, 24, 0, STANCE)} className="gonio-stance" />
+          <path d={arc(30, 24, STANCE + 0.02, 0.98)} className="gonio-swing" />
+          <g ref={arm}>
+            <path d="M30 27V10" className="gonio-arm" />
+          </g>
+          <circle cx="30" cy="30" r="3" className="gonio-pin" />
+        </svg>
+      )}
       {deg && (
         <svg viewBox="0 0 60 60" className="gonio" aria-hidden="true">
           {TICKS.map((k) => (
@@ -282,7 +363,10 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
         </svg>
       )}
       <div className="mb-title">
-        <span className="latin">{clip.label.la}</span>
+        <span className="latin">
+          {clip.label.la}
+          {def.phases && <span className="mb-phase" ref={phase} />}
+        </span>
         <span className="mb-read">
           {def.show.map((s, i) => (
             <span key={s.dof} className={i ? 'more' : 'main'}>
@@ -321,7 +405,7 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
             setPlaying(false);
           }}
         />
-        <span className="mb-turn" style={{ left: `${(def.out ?? 0.5) * 100}%` }} aria-hidden="true" />
+        {!def.loop && <span className="mb-turn" style={{ left: `${(def.out ?? 0.5) * 100}%` }} aria-hidden="true" />}
       </div>
       {compact ? (
         <button className="icon-btn mb-pace num" aria-label={fmt(t.speedNow, { n: speed })} onClick={() => pace(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}>

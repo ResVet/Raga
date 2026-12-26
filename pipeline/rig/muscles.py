@@ -17,12 +17,13 @@ An end is a list of:
 `!joint:radius` leaves out everything within so many millimetres of a joint centre.
 """
 C = []
+TOUCH = 1  # keeps clear of the muscles underneath while it is worked out; the thin ones of forearm, hand, leg and foot do without
 LIMB = 0  # 1 arm, 2 leg: bellies are held beside the long bones of their own limb by its fascia
 
 
-def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling=""):
+def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None):
     C.append(dict(name=name, m=members.split(), o=o.split(), i=i.split(), sheet=sheet, tension=tension, tendon=tendon, smooth=smooth,
-                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split()))
+                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch))
 
 
 def own(name, extra="", **k):
@@ -70,6 +71,7 @@ c("trapezius", "ascending-part-of-trapezius-muscle descending-part-of-trapezius-
   "mid skull", "@ascending-part-of-trapezius-muscle-o @descending-part-of-trapezius-muscle-o @transverse-part-of-trapezius-muscle-o", sheet=1, hs=2.0, h=(5.5, 13), hull=1, vox=1.4, limb=0)
 
 # ------------------------------------------------------------------ forearm
+TOUCH = 0
 W = "radius ulna carp1 carp2 mc4 mc5"
 FI = " ".join(f"{p}{n}" for n in range(2, 6) for p in ("pp", "mp", "dp"))
 HANDV = dict(vox=0.65, h=(3.0, 9.0))
@@ -91,10 +93,10 @@ own("extensor-pollicis-brevis", pull=W + " mc1 pp1", **HANDV)
 own("abductor-pollicis-longus", pull=W + " mc1", **HANDV)
 for n in ("extensor-carpi-radialis-brevis", "extensor-carpi-radialis-longus"):
     c(n, n, "@common-extensor-tendon-o~5" if n.endswith("brevis") else f"@{n}-o", f"@{n}-e", pull=W, vox=0.8, h=(3.5, 10))
-c("extensor-carpi-ulnaris", "ulnar-head-of-extensor-carpi-ulnaris humeral-head-of-extensor-carpi-ulnaris", "@common-extensor-tendon-o~7 @extensor-carpi-ulnaris-o", "mc5~4", pull=W, vox=0.8, h=(3.5, 10))
+c("extensor-carpi-ulnaris", "ulnar-head-of-extensor-carpi-ulnaris humeral-head-of-extensor-carpi-ulnaris", "@common-extensor-tendon-o~7 @extensor-carpi-ulnaris-o ulna~3!wr1:120", "mc5~4", pull=W, vox=0.8, h=(3.5, 10))
 c("extensor-digiti-minimi", "extensor-digiti-minimi", "@common-extensor-tendon-o~9", "pp5 mp5 dp5", pull=W + " pp5 mp5 dp5", **HANDV)
 c("extensor-digitorum", "extensor-digitorum", "@common-extensor-tendon-o~7", "@extensor-digitorum-e*", pull=W + " " + FI, **HANDV)
-own("brachioradialis-muscle", vox=0.8, h=(3.5, 11))
+own("brachioradialis-muscle", tension=0.1, fascia=0.08, smooth=0.6, vox=0.8, h=(3.5, 11))
 
 # ------------------------------------------------------------------ hand
 SM = dict(vox=0.5, h=(2.6, 7))
@@ -109,6 +111,7 @@ own("flexor-digiti-minimi-of-hand", **SM)
 own("abductor-digiti-minimi-of-hand", **SM)
 
 # ------------------------------------------------------------------ hip and thigh
+TOUCH = 1
 LIMB = 2
 c("obturator-externus", "obturator-externus", "@obturator-externus-o", "@trochanteric-insertion-e femur~3", hs=1.0)
 c("obturator-internus", "obturator-internus", "@obturator-internus-o", "@trochanteric-insertion-e femur~3", hs=1.2)
@@ -133,6 +136,7 @@ own("sartorius-muscle")
 c("gluteus-maximus", "gluteus-maximus-muscle tensor-fasciae-latae iliotibial-tract", "@gluteus-maximus-muscle-o @tensor-fasciae-latae-o", "@gluteus-maximus-muscle-e tibia~3", h=(5, 14), vox=1.4)
 
 # ------------------------------------------------------------------ leg
+TOUCH = 0
 A = "tibia talus foot"
 TO = " ".join(f"{p}{n}" for n in range(2, 6) for p in ("tp", "tm", "td"))
 own("popliteus-muscle", vox=0.9)
@@ -163,6 +167,7 @@ c("extensor-digitorum-brevis", "extensor-digitorum-brevis", "foot", "@extensor-d
 c("extensor-hallucis-brevis", "extensor-hallucis-brevis", "@extensor-hallucis-brevis-o", "tp1", vox=0.6, h=(3, 8), pull="foot tp1")
 
 # ------------------------------------------------------------------ larynx
+TOUCH = 0
 LIMB = 0
 LA = dict(vox=0.35, h=(1.8, 5), smooth=0.3)
 c("cricothyroid", "straight-part-of-cricothyroid-muscle oblique-part-of-cricothyroid-muscle", "cricoid~1.6", "thyroid~1.6", **LA)
@@ -179,6 +184,7 @@ c("bucinator", "bucinator", "skull", "mandible", vox=0.6, h=(3, 8), sheet=1)
 c("masseter", "deep-part-of-masseter superficial-part-of-masseter", "@masseter-o*", "@masseter-e", vox=0.7, h=(3, 8))
 
 # ------------------------------------------------------------------ neck
+TOUCH = 1
 NK = dict(vox=0.8, h=(3.4, 10))
 c("mylohyoid-muscle", "mylohyoid-muscle", "@mylohyoid-muscle-o", "hyoid~2.5 midline=hyoid+mandible", vox=0.6, h=(3, 8), sheet=1)
 c("geniohyoid-muscle", "geniohyoid-muscle", "mandible~3", "hyoid~2.5", vox=0.6, h=(3, 8))

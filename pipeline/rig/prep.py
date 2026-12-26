@@ -296,7 +296,7 @@ class Rig:
             h.write(f"clusters {len(self.table)}\n")
             for q in self.table:
                 pull = [self.sid(p) for p in q["pull"]]
-                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} pull {len(pull)} {' '.join(map(str, pull))}\n")
+                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} touch {q['touch']} pull {len(pull)} {' '.join(map(str, pull))}\n")
 
 
 def chain(s, up):

@@ -12,12 +12,14 @@
 
 #define MG 1.0f     // wanted cover, mm
 #define DEEP 14.f   // how far something may have come through and still be recognised, mm
+#define THIN 7.f    // the same for the narrow muscles and tendons of forearm, hand, leg and foot
+#define LIFT(s) ((s)->thin ? 4.f : 18.f) // furthest a muscle is moved, mm
 #define FARR 36.f   // thickest cover looked for at rest, mm
 
 typedef struct { int nx, ny, nz; float g, lo[3]; int *head, *next; } Hash;
 typedef struct {
   char name[80];
-  int ns, K, nl, rigid, live, bone;
+  int ns, K, nl, rigid, live, bone, thin;
   float step;
   f3 *x, *n, *X; int *fixed, *idx, *link; float *w;
   f3 *px, *pn; float *m; f3 *U;
@@ -147,13 +149,13 @@ static int cmpT(const void *a, const void *b) { float x = ((const Tab *)a)->left
 int main(int argc, char **argv) {
   if (argc < 6) return 1;
   int measure = argc > 6 && !strcmp(argv[6], "-m"), IT = measure ? 0 : 14;
-  FILE *f = fo(argv[1], "r"); char line[4096]; int nohit = 0; (void)nohit;
+  FILE *f = fo(argv[1], "r"); char line[4096]; int thin[256] = {0};
   char (*names)[80] = calloc(256, 80); int nn = 0, on = 0;
-  while (fgets(line, sizeof line, f)) { if (!strncmp(line, "clusters", 8)) { on = 1; continue; } if (on && nn < 256) sscanf(line, "%79s", names[nn++]); }
+  while (fgets(line, sizeof line, f)) { if (!strncmp(line, "clusters", 8)) { on = 1; continue; } if (on && nn < 256) { const char *t = strstr(line, " touch "); thin[nn] = t && atoi(t + 7) == 0; sscanf(line, "%79s", names[nn++]); } }
   fclose(f);
   f = fo(argv[2], "rb"); nc = rdi(f); g = calloc(nc + 200, sizeof(S));
   for (int i = 0; i < nc; i++) {
-    S *a = g + i; strcpy(a->name, names[i]); a->K = rdi(f); a->nl = rdi(f); a->ns = rdi(f); a->step = rdf(f) * 1000;
+    S *a = g + i; strcpy(a->name, names[i]); a->thin = thin[i]; a->K = rdi(f); a->nl = rdi(f); a->ns = rdi(f); a->step = rdf(f) * 1000;
     a->X = rdn(f, a->K * 12); a->fixed = rdn(f, a->K * 4); a->link = rdn(f, a->nl * 8); a->x = rdn(f, a->ns * 12); a->n = rdn(f, a->ns * 12); a->idx = rdn(f, a->ns * 16); a->w = rdn(f, a->ns * 16);
     for (int k = 0; k < a->K; k++) for (int c = 0; c < 3; c++) a->X[k][c] *= 1000;
   }
@@ -197,7 +199,7 @@ int main(int argc, char **argv) {
           for (int i = 0; i < A->ns; i++) {
             if (q->f[i] <= 0) continue; int out = 0; for (int e = 0; e < 3; e++) if (A->px[i][e] < B->lo[e] - 3 || A->px[i][e] > B->hi[e] + 3) out = 1; if (out) continue;
             float want = fminf(q->gap[i], MG), t; if (want < -1) continue;
-            int s = cover(B, B->px, B->pn, &B->h, A->px[i], A->pn[i], -DEEP, want, &t); if (s < 0) continue;
+            int s = cover(B, B->px, B->pn, &B->h, A->px[i], A->pn[i], B->thin ? -THIN : -DEEP, want, &t); if (s < 0) continue;
             float t2; if (cover(B, B->px, B->pn, &B->h, A->px[i], A->pn[i], want, FARR + 6, &t2) >= 0) continue; // another layer covers it
             if (why && t < want - 1.0f && !strcmp(why, A->name) && strstr(argv[7], B->name) && it == 0 && k == atoi(argv[8])) printf("P %d f %d gap %.1f t %.1f at %.0f %.0f %.0f n %.2f %.2f %.2f rest %.0f %.0f %.0f hit %.0f %.0f %.0f n %.2f %.2f %.2f\n", i, q->f[i], q->gap[i], t, A->px[i][0], A->px[i][1], A->px[i][2], A->pn[i][0], A->pn[i][1], A->pn[i][2], A->x[i][0], A->x[i][1], A->x[i][2], B->px[s][0], B->px[s][1], B->px[s][2], B->pn[s][0], B->pn[s][1], B->pn[s][2]);
             if (t < want - 1.0f) { float e = A->step * A->step; ar += e; dp = fmaxf(dp, want - t); }
@@ -209,7 +211,7 @@ int main(int argc, char **argv) {
         hfree(&B->h);
         if (it == 0) b0 += area;
         if (!soft || it >= IT || !bad) { a0 += area; for (int p = 0; p < np; p++) if (P[p].b == b) { T[p].left += la[p]; T[p].dleft = fmaxf(T[p].dleft, ld[p]); } break; }
-        for (int j = 0; j < B->K; j++) if (W[j] > 0) { float d[3] = {D[j][0] / W[j], D[j][1] / W[j], D[j][2] / W[j]}, l = len3(d), c0 = l > 5 ? 5 / l : 1; for (int c = 0; c < 3; c++) B->U[j][c] += c0 * d[c]; l = len3(B->U[j]); if (l > 18) for (int c = 0; c < 3; c++) B->U[j][c] *= 18 / l; }
+        for (int j = 0; j < B->K; j++) if (W[j] > 0) { float d[3] = {D[j][0] / W[j], D[j][1] / W[j], D[j][2] / W[j]}, l = len3(d), c0 = l > 5 ? 5 / l : 1; for (int c = 0; c < 3; c++) B->U[j][c] += c0 * d[c]; l = len3(B->U[j]); if (l > LIFT(B)) for (int c = 0; c < 3; c++) B->U[j][c] *= LIFT(B) / l; }
         if (it < IT - 4) {
           memset(V, 0, B->K * 12); memset(deg, 0, B->K * 4);
           for (int l = 0; l < B->nl; l++) { int i = B->link[l * 2], j = B->link[l * 2 + 1]; for (int c = 0; c < 3; c++) { V[i][c] += B->U[j][c]; V[j][c] += B->U[i][c]; } deg[i]++; deg[j]++; }
