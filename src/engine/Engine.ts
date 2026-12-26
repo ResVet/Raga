@@ -847,10 +847,23 @@ export class Engine {
     const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * (freeH / Math.max(1, this.container.clientHeight)));
     const freeW = Math.max(120, this.container.clientWidth - this.insets.left - this.insets.right);
     const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * (freeW / Math.max(1, this.container.clientHeight)));
-    const fov = Math.min(vfov, hfov);
-    const dist = r / Math.sin(fov / 2);
+    let dist = r / Math.sin(Math.min(vfov, hfov) / 2);
     const dir = (opts.dir ?? this.camera.position.clone().sub(this.controls.target)).clone().normalize();
     if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    if (freeH > freeW * 1.15) {
+      // A sphere wastes most of a portrait screen on a tall specimen. There the corners of the box are fitted instead.
+      const right = new THREE.Vector3(0, 1, 0).cross(dir);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      right.normalize();
+      const up = dir.clone().cross(right);
+      const m = 1.04 * (opts.pad ?? 1.08), v = new THREE.Vector3();
+      let near = 0.02 / Math.sin(hfov / 2);
+      for (let q = 0; q < 8; q++) {
+        v.set(q & 1 ? box.min.x : box.max.x, q & 2 ? box.min.y : box.max.y, q & 4 ? box.min.z : box.max.z).sub(sphere.center);
+        near = Math.max(near, v.dot(dir) + (m * Math.abs(v.dot(right))) / Math.tan(hfov / 2), v.dot(dir) + (m * Math.abs(v.dot(up))) / Math.tan(vfov / 2));
+      }
+      dist = Math.min(dist, near);
+    }
     this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center.clone(), opts.instant);
   }
 

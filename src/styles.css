@@ -2256,12 +2256,14 @@ details.more p {
   padding: 0 18px 12px;
 }
 .app[data-clip] {
-  --dock: 172px;
+  --dock: 182px;
 }
-.sheet[data-h='peek'] .sheet-scroll,
-.sheet[data-h='peek'] .motion-scroll,
-.sheet[data-h='peek'] .tag-actions {
-  display: none;
+@media (min-height: 521px), (max-width: 559px) {
+  .sheet[data-h='peek'] .sheet-scroll,
+  .sheet[data-h='peek'] .motion-scroll,
+  .sheet[data-h='peek'] .tag-actions {
+    display: none;
+  }
 }
 .sheet.tag-sheet {
   background: radial-gradient(120% 60% at 0% 0%, rgba(255, 93, 143, 0.12), transparent 58%), var(--glass-noise), var(--glass-fill), var(--glass-tint);
@@ -2306,9 +2308,9 @@ details.more p {
   z-index: 8;
   left: calc(var(--gutter) * 2 + var(--gauge-w));
   right: var(--gutter);
-  bottom: calc(var(--gutter) + var(--tray-h) + 14px + env(safe-area-inset-bottom));
+  top: var(--below-hdr);
   width: fit-content;
-  max-width: 620px;
+  max-width: 780px;
   margin: 0 auto;
   padding: 7px 14px 8px;
   border-radius: var(--r-tag);
@@ -2993,6 +2995,69 @@ details.more p {
   display: none;
 }
 
+/* wide screens, and phones held sideways: the station stands beside the model instead of over it */
+@media (min-width: 1000px) and (min-height: 521px), (max-height: 520px) and (min-width: 560px) {
+  .quiz-wrap.run {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--station-w, 388px);
+    gap: 12px;
+    padding: var(--below-hdr) max(var(--gutter), env(safe-area-inset-right)) calc(var(--gutter) + env(safe-area-inset-bottom)) 0;
+  }
+  .quiz-wrap.run > .placard,
+  .quiz-wrap.run.case > .placard,
+  .quiz-wrap.run > .answer,
+  .quiz-wrap.run > .feedback {
+    position: relative;
+    grid-column: 2;
+    left: auto;
+    top: auto;
+    bottom: auto;
+    width: auto;
+    transform: none;
+  }
+  .quiz-wrap.run > .answer,
+  .quiz-wrap.run > .feedback {
+    align-self: start;
+    max-height: 100%;
+    overflow: auto;
+  }
+  .quiz-wrap.run > .feedback {
+    animation-name: rise-beside;
+  }
+  .quiz-wrap.run.case > .placard {
+    max-height: 48dvh;
+  }
+  .quiz-wrap.run .choices {
+    grid-template-columns: 1fr;
+  }
+  .quiz-wrap.run .answer-row {
+    flex-wrap: wrap;
+  }
+  .quiz-wrap.run .answer-row input,
+  .quiz-wrap.run .answer-row .btn {
+    flex: 1 1 100%;
+  }
+  .quiz-wrap.run .fb-answer .latin {
+    font-size: 26px;
+  }
+  .quiz-wrap.run .fb-answer .latin.list {
+    font-size: 19px;
+  }
+}
+@keyframes rise-beside {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+/* behind the pages the model is only a shade */
+.viewport {
+  transition: opacity 0.4s var(--ease);
+}
+.stage:has(.quiz-scroll) .viewport {
+  opacity: 0.2;
+}
+
 /* what to do right now: an unfinished session, cards that are due */
 .deck-now {
   max-width: 1120px;
@@ -3483,8 +3548,24 @@ tbody th {
     width: 50px;
     height: 50px;
   }
+  /* the actions stay on one line, so that the text keeps the room */
+  .tag-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 8px 34px 10px 14px;
+    -webkit-mask: linear-gradient(90deg, #000 calc(100% - 34px), transparent);
+    mask: linear-gradient(90deg, #000 calc(100% - 34px), transparent);
+  }
+  .tag-actions::-webkit-scrollbar {
+    display: none;
+  }
+  .tag-actions .tool {
+    flex: none;
+  }
+  /* two rows: what is playing, and the controls */
   .mb-title {
-    flex: 1 1 0;
+    flex: 1 1 58%;
     max-width: none;
   }
   .mb-title > .latin {
@@ -3499,16 +3580,26 @@ tbody th {
   .mb-read .more output {
     font-size: 13.5px;
   }
-  .rhythm small,
+  .rhythm {
+    gap: 4px;
+  }
   .rhythm i {
     display: none;
+  }
+  .rhythm b {
+    min-width: 0;
+  }
+  .rhythm b:nth-of-type(2) {
+    order: 1;
+  }
+  .rhythm small:last-child {
+    margin-left: 4px;
   }
   .motion-bar .icon-btn {
     width: 38px;
   }
   .mb-scrub {
-    order: 5;
-    flex: 1 1 100%;
+    flex: 1 1 140px;
   }
   .motion-desk {
     grid-template-columns: 132px minmax(0, 1fr);
@@ -3662,6 +3753,161 @@ tbody th {
   }
   .views-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* a phone held sideways: the panel stands beside the model, and the tools or the running movement share one line below */
+@media (max-height: 520px) and (min-width: 560px) {
+  :root {
+    --hdr-h: 44px;
+    --gutter: 12px;
+    --top: calc(8px + env(safe-area-inset-top));
+    --below-hdr: calc(var(--top) + var(--hdr-h) + 8px);
+    --foot: 54px;
+  }
+  .gauge {
+    padding: 5px 0;
+  }
+  .gauge-pop {
+    max-height: calc(100dvh - var(--below-hdr) - 12px);
+    overflow: auto;
+  }
+  .tray-dock,
+  .tray-dock.with-right {
+    left: calc(max(var(--gutter), env(safe-area-inset-left)) + 52px);
+  }
+  .tray {
+    padding: 3px;
+  }
+  .inst {
+    height: 46px;
+  }
+  .inst-label {
+    display: block;
+  }
+  .tray-pop {
+    max-height: calc(100dvh - var(--below-hdr) - var(--foot) - 34px);
+    overflow: auto;
+  }
+  .app[data-clip] .tray-dock-inner {
+    display: none;
+  }
+  .motion-bar {
+    flex-wrap: nowrap;
+    gap: 9px;
+    height: var(--foot);
+    padding: 0 8px 0 6px;
+  }
+  .motion-bar .gonio {
+    width: 44px;
+    height: 44px;
+  }
+  .mb-title {
+    flex: 0 1 auto;
+  }
+  .mb-title > .latin {
+    font-size: 14.5px;
+  }
+  .sheet,
+  .sheet[data-h] {
+    left: auto;
+    top: var(--below-hdr);
+    bottom: calc(12px + env(safe-area-inset-bottom) + var(--foot) + 8px);
+    width: 300px;
+    height: auto;
+  }
+  .sheet-grip {
+    display: none;
+  }
+  .sheet .tag-head,
+  .sheet .motion-panel .panel-head {
+    padding-top: 12px;
+  }
+  .sheet .tag-title {
+    font-size: 21px;
+  }
+  .sheet .tag-close {
+    top: 6px;
+  }
+  .motion-desk {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .joint-fig {
+    position: static;
+    width: 96px;
+  }
+  .regions-sheet .bodymap {
+    padding-top: 14px;
+  }
+  .quiz-wrap.run {
+    --station-w: 306px;
+    gap: 8px;
+  }
+  .quiz-wrap.run > .placard {
+    grid-template-columns: auto 1fr;
+    gap: 0 10px;
+    padding: 9px 12px 9px 9px;
+  }
+  .quiz-wrap.run .placard-num {
+    width: 42px;
+    height: 42px;
+    border-radius: 13px;
+  }
+  .quiz-wrap.run .placard-num .big {
+    font-size: 21px;
+  }
+  .quiz-wrap.run .placard-prompt {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .quiz-wrap.run .placard-latin {
+    font-size: 17px;
+  }
+  .quiz-wrap.run .placard-card {
+    display: none;
+  }
+  .quiz-wrap.run .placard-track {
+    margin-top: 8px;
+  }
+  .quiz-wrap.run > .answer {
+    padding: 8px;
+  }
+  .quiz-wrap.run .answer-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .quiz-wrap.run .answer-row input {
+    flex: 1 1 0;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .quiz-wrap.run .answer-row .btn {
+    flex: none;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .quiz-wrap.run > .feedback {
+    padding: 11px 13px;
+  }
+  .quiz-wrap.run .fb-answer .latin {
+    font-size: 21px;
+  }
+  /* typing with half the screen gone: the question and the field are all there is room for */
+  .stage:has(.quiz-wrap.kb) .hdr {
+    display: none;
+  }
+  .quiz-wrap.run.kb {
+    padding-top: 8px;
+  }
+  .regions-sheet .bodymap-fig {
+    height: max(270px, calc(100dvh - var(--below-hdr) - var(--foot) - 60px));
+  }
+}
+
+/* the narrowest phones: the number says what the dial says */
+@media (max-width: 379px) {
+  .motion-bar .gonio {
+    display: none;
   }
 }
 

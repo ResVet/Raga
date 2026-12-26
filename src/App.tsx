@@ -24,7 +24,7 @@ import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
 import { applyEffects, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
 import { clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
 import type { JointId } from './engine/motionTable';
-import { COMPACT_QUERY, useMedia } from './ui/hooks';
+import { COMPACT_QUERY, LOW_QUERY, useMedia } from './ui/hooks';
 
 type EngineQuality = ConstructorParameters<typeof Engine>[1]['quality'];
 
@@ -50,7 +50,9 @@ const GAUGE_W = 176;
 const TRAY_H = 70;
 const HEADER_H = 12 + 52 + 8;
 const BAR_H = 76;
-const BAR_H_COMPACT = 98;
+const BAR_H_COMPACT = 110;
+// held sideways: gutter, header, one line of tools at the foot, panel at the side
+const LOW = { gutter: 12, header: 8 + 44 + 8, foot: 54, side: 300 };
 
 function webglOK() {
   try {
@@ -72,6 +74,7 @@ export default function App() {
   const [settings, setSettingsState] = useState<Settings>(loadSettings);
   const t = STRINGS[settings.lang];
   const compact = useMedia(COMPACT_QUERY);
+  const low = useMedia(LOW_QUERY);
   const holder = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -410,7 +413,7 @@ export default function App() {
   }, [attachOn, ensurePacks]);
 
   // the engine centres the specimen in the area the glass leaves free
-  const rightPanel = inAtlas && (!!sel || mode === 'motion');
+  const rightPanel = inAtlas && (!!sel || mode === 'motion' || (low && regionsOpen));
   useEffect(() => {
     // a quiz station measures its own panels and sets the insets itself (ui/QuizStation.tsx)
     if (!engine || mode === 'quiz') return;
@@ -419,7 +422,11 @@ export default function App() {
       const safe = probe.current ? getComputedStyle(probe.current) : null;
       const safeB = parseFloat(safe?.paddingBottom ?? '') || 0, safeT = parseFloat(safe?.paddingTop ?? '') || 0;
       let left = 0, right = 0, bottom = 0;
-      if (inAtlas) {
+      if (inAtlas && low) {
+        left = LOW.gutter + 44;
+        right = rightPanel ? LOW.gutter + LOW.side : 0;
+        bottom = LOW.gutter + safeB + LOW.foot;
+      } else if (inAtlas) {
         const bar = loadedClip ? (compact ? BAR_H_COMPACT : BAR_H) + 10 : 0;
         if (!compact) {
           left = GUTTER * 2 + GAUGE_W;
@@ -431,12 +438,12 @@ export default function App() {
           bottom = GUTTER + 64 + safeB + 8 + sheetH + bar;
         }
       }
-      engine.setInsets(left, right, bottom, HEADER_H + safeT);
+      engine.setInsets(left, right, bottom, (low ? LOW.header : HEADER_H) + safeT);
     };
     apply();
     window.addEventListener('resize', apply);
     return () => window.removeEventListener('resize', apply);
-  }, [engine, mode, inAtlas, rightPanel, sheet, compact, loadedClip, sel]);
+  }, [engine, mode, inAtlas, rightPanel, sheet, compact, low, loadedClip, sel]);
 
   // keep the URL pointing at the selection and the movement, so that it can be shared
   useEffect(() => {
@@ -475,7 +482,7 @@ export default function App() {
     const offDbl = engine.onDoublePick((hit) => {
       if (!active()) return;
       const rec = db.byId.get(hit.id);
-      if (rec) engine.frameIds(siblingsOf(rec), { pad: 1.6 });
+      if (rec) engine.frameIds(siblingsOf(rec), { pad: compact ? 1.25 : 1.6 });
     });
     const offHover = engine.onHover(({ id, x, y, landmark }) => {
       if (!active() || !id) {
@@ -501,7 +508,7 @@ export default function App() {
       offDbl();
       offHover();
     };
-  }, [engine, db, t, muscleKeyOf, siblingsOf]);
+  }, [engine, db, t, muscleKeyOf, siblingsOf, compact]);
 
   // ------------------------------------------------------------------ actions
   const pushUndo = () => setUndo((u) => [...u.slice(-30), { hidden, isolate, region: atlas.region }]);
@@ -566,7 +573,7 @@ export default function App() {
     if (it.type === 'structure' && ids.length === 1) setSel({ type: 'structure', id: ids[0] });
     else setSel({ type: 'concept', key: it.key, ids });
     setSheet('half');
-    window.setTimeout(() => engine.frameIds(ids, { pad: 1.7 }), 30);
+    window.setTimeout(() => engine.frameIds(ids, { pad: compact ? 1.25 : 1.7 }), 30);
   };
 
   const onKey = (key: string) => {
@@ -631,14 +638,14 @@ export default function App() {
     if (sel.type === 'landmark') {
       const p = engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p));
       engine.framePoint(p, new THREE.Vector3(...sel.lm.n), 0.16);
-    } else engine.frameIds(selIds, { pad: 1.6 });
+    } else engine.frameIds(selIds, { pad: compact ? 1.25 : 1.6 });
   };
 
   const isolateSel = () => {
     if (!selIds.length) return;
     pushUndo();
     setIsolate(selIds);
-    window.setTimeout(() => engine?.frameIds(selIds, { pad: 1.5 }), 30);
+    window.setTimeout(() => engine?.frameIds(selIds, { pad: compact ? 1.2 : 1.5 }), 30);
   };
 
   const toggleIsolate = () => {
@@ -765,8 +772,8 @@ export default function App() {
   }, [inAtlas, mode, engine]);
 
   const ctx: AppCtx | null = useMemo(
-    () => (engine && db ? { engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, fxDefaults, fxSupported } : null),
-    [engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, fxDefaults, fxSupported],
+    () => (engine && db ? { engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, low, fxDefaults, fxSupported } : null),
+    [engine, db, t, settings, setSettings, ensureLayers, ensurePacks, packProgress, toast, base, compact, low, fxDefaults, fxSupported],
   );
 
   const ready = !!ctx && boot.done;

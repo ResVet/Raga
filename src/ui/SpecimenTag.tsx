@@ -67,7 +67,7 @@ const LATIN_VALUES = ['type', 'skeleton', 'class', 'subtype', 'complexity', 'blo
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export function SpecimenTag(p: Props) {
-  const { db, t, settings, engine, compact } = useApp();
+  const { db, t, settings, engine, compact, low } = useApp();
   const lang = settings.lang;
   const [defs, setDefs] = useState<Record<string, Definition> | null>(null);
   const [i18n, setI18n] = useState<Record<string, Record<string, string>> | null>(null);
@@ -139,6 +139,19 @@ export function SpecimenTag(p: Props) {
           svg.classList.remove('off');
           svg.classList.toggle('occluded', occluded);
         } else hideLine();
+      } else if (low) {
+        // the panel stands beside the model and stays put: only the line moves
+        const left = r.left - stage.left;
+        if (pt && pt.x < left - 26) {
+          const ey = clamp(pt.y, r.top - stage.top + 28, r.bottom - stage.top - 28);
+          const d = `M${pt.x.toFixed(1)} ${pt.y.toFixed(1)}L${(left - 20).toFixed(1)} ${ey.toFixed(1)}L${left.toFixed(1)} ${ey.toFixed(1)}`;
+          line.setAttribute('d', d);
+          halo.setAttribute('d', d);
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          svg.classList.remove('off');
+          svg.classList.toggle('occluded', occluded);
+        } else hideLine();
       } else {
         const sheetTop = r.top - stage.top;
         if (pt && pt.y < sheetTop - 28) {
@@ -168,7 +181,7 @@ export function SpecimenTag(p: Props) {
       off();
       ro.disconnect();
     };
-  }, [p.anchor, compact, engine, sel]);
+  }, [p.anchor, compact, low, engine, sel]);
 
   if (!sel) return null;
 

@@ -57,7 +57,7 @@ const en = {
   loadingModel: 'Loading the skeleton',
   loadingLayer: 'Loading',
   noWebgl: 'This browser cannot draw 3D (WebGL is off or missing). Raga needs it to show the body.',
-  hint: 'Drag to turn the body. Scroll or pinch to zoom, right-drag or use two fingers to pan. Click a structure to read about it.',
+  hint: 'Drag to turn the body, scroll to zoom. Click a structure to read about it.',
   // depth gauge
   gauge: 'Dissection depth',
   surface: 'Surface',
@@ -388,7 +388,7 @@ const id: Strings = {
   loadingModel: 'Memuat kerangka',
   loadingLayer: 'Memuat',
   noWebgl: 'Peramban ini tidak dapat menampilkan 3D (WebGL mati atau tidak tersedia). Raga memerlukannya untuk menampilkan tubuh.',
-  hint: 'Seret untuk memutar tubuh. Gulir atau cubit untuk memperbesar, seret dengan tombol kanan atau dua jari untuk menggeser. Klik sebuah struktur untuk membaca penjelasannya.',
+  hint: 'Seret untuk memutar tubuh, gulir untuk memperbesar. Klik struktur untuk membaca penjelasannya.',
   gauge: 'Kedalaman diseksi',
   surface: 'Permukaan',
   deep: 'Dalam',

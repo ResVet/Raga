@@ -69,8 +69,8 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
   const inputRef = useRef<HTMLInputElement>(null);
   const tagRef = useRef<HTMLDivElement>(null);
   const pinLine = useRef<SVGSVGElement>(null);
-  // the height the placard and the bottom panel take, kept for placing the pin chip between them
-  const band = useRef({ top: 0, bottom: 0 });
+  // the room the panels take, kept for placing the pin chip in what is left
+  const band = useRef({ top: 0, bottom: 0, right: 0 });
   const answered = useRef(false);
   const shownAt = useRef(0);
   const advance = useRef<number | null>(null);
@@ -120,15 +120,22 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     [engine],
   );
 
-  // keep the model clear of the placard above and the answer panel below
+  // keep the model clear of the placard and the answer panel: above and below it, or beside it on a wide screen
   const measure = useCallback(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
     const w = wrap.getBoundingClientRect();
-    const top = placardRef.current ? Math.max(0, Math.round(placardRef.current.getBoundingClientRect().bottom - w.top + 8)) : 0;
+    const card = placardRef.current?.getBoundingClientRect();
+    if (card && getComputedStyle(wrap).display === 'grid') {
+      const top = Math.max(0, Math.round(card.top - w.top)), right = Math.max(0, Math.round(w.right - card.left + 8));
+      band.current = { top, bottom: 0, right };
+      engine.setInsets(0, right, 0, top);
+      return;
+    }
+    const top = card ? Math.max(0, Math.round(card.bottom - w.top + 8)) : 0;
     let bottom = bottomRef.current ? Math.max(0, Math.round(w.bottom - bottomRef.current.getBoundingClientRect().top + 8)) : 0;
     bottom = Math.max(0, Math.min(bottom, w.height - 140 - top));
-    band.current = { top, bottom };
+    band.current = { top, bottom, right: 0 };
     engine.setInsets(0, 0, bottom, top);
   }, [engine]);
 
@@ -213,7 +220,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
         y = Math.max(lo, Math.min(hi, y));
         x = pr.x + (dx < 0 ? -1 : 1) * Math.max(Math.abs(dx) * reach, Math.sqrt(Math.max(0, reach * reach - (y - pr.y) ** 2)));
       }
-      x = Math.max(36, Math.min(box.width - 36, x));
+      x = Math.max(36, Math.min(box.width - band.current.right - 36, x));
       el.style.display = 'grid';
       svg.style.visibility = 'visible';
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
@@ -473,7 +480,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
             {q.type === 'joint' ? <Fact label={t.joint} v={[f.class, f.subtype, f.axes].filter(Boolean).join(', ')} /> : null}
           </dl>
         )}
-        {q.clip && <MoverFacts clip={q.clip} />}
+        {q.clip && <MoverFacts clip={q.clip} named={q.type === 'mover'} />}
         {isCase && q.case && (
           <p className="desc">
             <b>{t.explanation}.</b> {q.case.explain[lang] ?? q.case.explain.en}
@@ -576,8 +583,8 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
   );
 }
 
-/** Who makes a movement and who gives way, once the answer is in. */
-function MoverFacts({ clip }: { clip: string }) {
+/** Who makes a movement and who gives way, once the answer is in. `named`: the prime movers stand above already. */
+function MoverFacts({ clip, named }: { clip: string; named: boolean }) {
   const { db, t } = useApp();
   const def = MOVEMENTS.find((m) => `${m.joint}-${m.movement}-r` === clip);
   if (!def) return null;
@@ -587,7 +594,7 @@ function MoverFacts({ clip }: { clip: string }) {
   }))].join(', ');
   return (
     <dl className="facts">
-      <Fact label={t.rolePrime} v={names(def.prime)} />
+      {!named && <Fact label={t.rolePrime} v={names(def.prime)} />}
       <Fact label={t.roleAssist} v={names(def.assist)} />
       <Fact label={t.roleAnta} v={names(def.anta)} />
     </dl>
