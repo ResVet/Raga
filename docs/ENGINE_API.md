@@ -29,7 +29,11 @@ setExplode, setClip, frameIds, frameVisible, frameBox, framePoint, view, setInse
 setLandmarks, highlightLandmark, setPin, getPinHead, project, pickAt, onHover, onPick, onDoublePick, onFrame,
 worldPointOn, registerAttachmentBone, screenshot, objects, dispose`.
 Visual meaning changes only: `select`/`target` render as an eosin (#ff5d8f) rim glow plus light tint,
-`related` as a violet (#7b6cff) rim, `right` mint (#6ff0c4), `wrong` orange (#ff8a3d).
+`related` as a violet (#7b6cff) rim, `right` mint (#6ff0c4), `wrong` orange (#ff8a3d). `outline` draws a structure
+as clear glass with an eosin edge, for a muscle whose attachments are being shown.
+
+- `setXray(on, focus, body = 0.1)` turns everything outside `focus` into glass. Glass is clear where it is looked at
+  face on and keeps its outline (`uGlass` in the shader); `body` says how much of the surface is left.
 
 - `setInsets` takes the space the panels cover on each side, in CSS pixels. The specimen is centred in what is
   left and the frame calls fit it there. The quiz station measures its placard and answer panel and passes
@@ -40,7 +44,10 @@ Visual meaning changes only: `select`/`target` render as an eosin (#ff5d8f) rim 
 - `visibleShare(ids, dir, solid?)` returns how much of some structures can be seen from a direction (0 to 1):
   the share of sample points on their surfaces that no other visible structure covers. `solid` narrows what
   counts as cover, for example to bone only while the X-ray fades everything else. The quiz uses it to look at
-  a small or deep target from the side where it is not hidden.
+  a small or deep target from the side where it is not hidden. `covers(ids, dir)` names what stands in front, point
+  by point.
+- `faceOn(ids, solid?)` returns the direction from which thin areas, such as an origin and an insertion, are seen
+  best: about the way they look, turned until no bone is in front.
 - `framePoint(p, n, dist)` returns the position the camera flies to, and `covered(p, eye, own?)` tells whether
   another visible structure stands between a point and that position. The quiz uses the pair for landmark
   questions: a joint surface faces the neighbouring bone, so when that bone is in the way everything except
@@ -73,13 +80,14 @@ engine.motion.setSpeed(x); setLoop(on)
 engine.motion.setQuiet(on)                 // true: plays without marking the muscles (the quiz asks for them)
 engine.motion.state()                      // { clip, t, playing, angles }
 engine.motion.rhythm()                     // share of scapula and humerus in lifting the arm, else null
-engine.motion.view(clip)                   // { box, dir }: where to look from, and at what
+engine.motion.view(clip)                   // { box, dir, fade }: where to look from, at what, and what to draw as glass
 engine.motion.onTick(cb): () => void
 engine.motion.hold(id, point); held(hold)  // a point of a structure that keeps its place on it while it moves
 ```
 
 One cycle goes out and back with a short rest at the end, or round for walking. Angles come in the order of
-`clip.def.show` and carry a sign. A new clip starts from the pose that is on screen, so changing movements
+`clip.def.show` and carry a sign. `clip.def.bones` narrows the bones that are shown, for the larynx, and `bonesOf(clip, ids)`
+applies it. A new clip starts from the pose that is on screen, so changing movements
 never jumps. While a clip is loaded, explode is forced to 0. Picking, hover, labels and `boxNow` see the bones and
 the soft tissue where they are drawn.
 
@@ -127,6 +135,24 @@ foramina, canals, pits #4ade80; parts of a bone (body, neck, ramus, angle) #2f7b
 foramina 4-6 mm, scaled by bone size. Origin (#e5484d) and insertion (#3b82f6) patches are emissive with
 an outline rim.
 
+## Data that the engine reads
+
+Beside name, side, pack and path a record of `catalog.json` can carry:
+- `open`: the mesh has an open edge, so both sides are drawn (`pipeline/open_ends.mjs`).
+- `on`: the bone that takes it along in a movement; it has no nodes of its own (the eyes).
+- `pull`: metres it moves forwards when the model is taken apart, for parts that lie inside each other.
+A landmark has `r` when it is an opening: the radius of the marked area.
+
+`layerOf(record)` gives the layer of a structure and `alongOf(record)` more layers that it is shown with. The eyeballs
+count as organs and are also there with muscles, nerves and skin; the conjunctiva belongs to the skin. `COMPANION` names
+the pack that is loaded together with another one. All three are in `src/engine/layers.ts`.
+
+`db.showing(key)` answers what to light up for an entry: `{ ids, as }`, where `as` is `self`, `examples` or `place`.
+`src/data/places.ts` has the lists for entries that the model has no shape for.
+
+Skin, hair and nails are drawn 1.6 to 1.9 mm nearer to the camera than they are (`front` in `materials.ts`, `uFront` in the
+shader), so that a muscle or a vessel that lies just under the skin of the source model does not come through.
+
 ## Tier switch
 
 `new Engine(container, { quality, base })` with `quality` omitted means `'ultra'`. Models load from
@@ -143,7 +169,7 @@ knee and fingers, the condyles for the jaw, the necks of the ribs for breathing)
 Lifting the arm also moves clavicle and scapula through tables (scapulohumeral rhythm), bending the knee moves the
 patella, bending the spine is shared out over the vertebrae. The left side is the mirror image of the right.
 
-**Tracks.** `tracks.ts` lists 40 paths through poses, for example the knee from 0 to 135 degrees. A movement in
+**Tracks.** `tracks.ts` lists 41 paths through poses, for example the knee from 0 to 135 degrees. A movement in
 `motionTable.ts` is a stretch of such a path, with the muscles and their roles. Flexion and extension share a track.
 
 **Muscles.** `pipeline/rig` turns every muscle, or group of muscles that share a belly, into a mesh of points and solves

@@ -73,6 +73,13 @@ Shape
   point): Latin name, English name, kind and side, then the facts as a definition list, then actions.
 - Instrument tray (bottom centre): rounded glass bar of tools. Motion bar sits above it only while a clip
   is loaded.
+- Below 1200 px the tag and the header get narrower, and in windows lower than 760 px the gauge goes without its end
+  labels.
+
+## Layout (tablet)
+
+- Up to 880 px the phone layout applies. From 640 px on, the sheet, the tray and the motion bar are a column of at most
+  736 px in the middle, and all twelve instruments fit in the tray.
 
 ## Layout (phone)
 
@@ -95,6 +102,14 @@ is active.
 
 Working muscles light up in a clear red, those that give way turn violet.
 
+## Showing instead of hiding
+
+Three things can be on the stage at once: what was picked, what helps to place it, and what is in the way. What was
+picked is eosin. What stands for something the model has no shape for (the bone of a landmark, the heart for the
+pericardium) is violet, and the tag says so in a line. What is in the way turns to clear glass that keeps only its outline;
+it is never cut away without a trace. This happens with the X-ray, with muscles over a working muscle, and with a muscle over
+its own origin and insertion.
+
 ## Quiz
 
 - Deck picker: decks are glass microscope slides, each with a frosted label end carrying the practical code (PA2) and
@@ -104,6 +119,10 @@ Working muscles light up in a clear red, those that give way turn violet.
 - Station: on wide screens and on phones held sideways the placard with the station number, the answer field and the
   feedback stand in a column beside the model. On upright phones the placard is at the top and the answer at the foot.
   OSPE mode adds a ring timer.
+- After the answer the model answers too. The answer is mint: the bone a muscle is attached to, the nerve that supplies
+  it, the ligaments of a joint. What was asked about stays eosin, and what was tapped by mistake turns orange. The camera
+  goes to the side from which the answer is seen best.
+- Results: the score in large figures, then every station with what was written. Mistakes can be repeated at once.
 
 ## Motion of the interface
 

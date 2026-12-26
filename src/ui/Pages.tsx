@@ -171,10 +171,10 @@ export function AboutPage() {
             {id ? 'Model 3D' : '3D models'}: <a href="https://github.com/Z-Anatomy/The-blend">Z-Anatomy</a> {id ? 'oleh' : 'by'} Gauthier Kervyn,
             Marcin Zielinski {id ? 'dan' : 'and'} Lluís Vinent (CC BY-SA 4.0), {id ? 'berdasarkan' : 'based on'}{' '}
             <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html">BodyParts3D</a>, The Database Center for Life Science (CC BY-SA
-            2.1 JP).{' '}
+            2.1 JP), {id ? 'saraf kranialnya sebagian dari' : 'its cranial nerves partly on'} Cranial Nerves and Foramina, University of Dundee, CAHID (CC BY 4.0).{' '}
             {id
-              ? 'Raga mengonversi, menghaluskan, dan mengompresi model ini untuk web, memperbaiki sebagian nama dan posisi, serta menambahkan origo, insersio, dan gerakan. Struktur yang diambil Z-Anatomy dari sumber nonkomersial (telinga dalam, ginjal) tidak disertakan.'
-              : 'Raga converted, smoothed and compressed them for the web, corrected some names and positions, and added origins, insertions and the movements. Structures that Z-Anatomy took from non-commercial sources (inner ear, kidney) are left out.'}
+              ? 'Raga mengonversi, menghaluskan, dan mengompresi model ini untuk web, memperbaiki sebagian nama dan posisi, serta menambahkan origo, insersio, bola mata, dan gerakan. Struktur yang diambil Z-Anatomy dari sumber nonkomersial (telinga dalam, ginjal) tidak disertakan.'
+              : 'Raga converted, smoothed and compressed them for the web, corrected some names and positions, and added origins, insertions, the eyeballs and the movements. Structures that Z-Anatomy took from non-commercial sources (inner ear, kidney) are left out.'}
           </li>
           <li>{id ? 'Nama Latin dan nama dalam berbagai bahasa: tabel Terminologia Anatomica 2 yang disertakan Z-Anatomy.' : 'Latin and multilingual names: the Terminologia Anatomica 2 table shipped with Z-Anatomy.'}</li>
           <li>{id ? 'Teks ensiklopedia: Wikipedia (CC BY-SA), sebagaimana dikemas Z-Anatomy.' : 'Encyclopedia texts: Wikipedia (CC BY-SA), as packaged by Z-Anatomy.'}</li>

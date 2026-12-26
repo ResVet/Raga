@@ -1,10 +1,10 @@
 // The eyes:  node pipeline/eyes.mjs [ultra high lite]
 //
-// The source model has the muscles, lids and bones of the orbit, but no eyeball that may be shared under this
-// licence, so the face looked out of empty sockets. An eyeball is a body of revolution whose measurements stand in
-// every textbook, so it is made here from scratch: each coat is an outline (distance from the axis, height along it,
-// in mm) that is turned around the axis. Only three places in the model decide where it sits: the inner faces of the
-// four straight muscles, the lids, and the end of the optic nerve.
+// The export leaves out the brain and the eyes of the source model, which are very heavy, so the face looked out of
+// empty sockets. An eyeball is a body of revolution whose measurements stand in every textbook, and it is made here
+// from scratch: each coat is an outline (distance from the axis, height along it, in mm) that is turned around the
+// axis. Three things in the model decide where it sits: the inner faces of the four straight muscles, the lids, and
+// the end of the optic nerve.
 //
 //   1  Writes senses.glb for every tier: eleven parts for each eye, the left one mirrored, with baked shade from the lids.
 //   2  Takes the leftover ring of zonular fibres out of nerves.glb (a new one is in step 1) and ends the optic nerve
