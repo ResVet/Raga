@@ -11,6 +11,7 @@ An end is a list of:
   tendon=seg   every tendinous part
   midline=a+b  the edge in the midline, carried by a (or shared between a and b along the way from a to b)
   #cluster^f   another muscle, only the first share f of the length (`z`: measured from the back)
+`sling`: a place on the way where the muscle is tied to a bone (written like an end).
 `ride`: not solved, simply carried by the bones it lies on.
 `half`: an unpaired muscle of which only the right half is solved; the left half is its mirror image.
 `!joint:radius` leaves out everything within so many millimetres of a joint centre.
@@ -19,9 +20,9 @@ C = []
 LIMB = 0  # 1 arm, 2 leg: bellies are held beside the long bones of their own limb by its fascia
 
 
-def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None):
+def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling=""):
     C.append(dict(name=name, m=members.split(), o=o.split(), i=i.split(), sheet=sheet, tension=tension, tendon=tendon, smooth=smooth,
-                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb))
+                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split()))
 
 
 def own(name, extra="", **k):
@@ -54,7 +55,7 @@ c("triceps-brachii", "medial-head-of-triceps-brachii lateral-head-of-triceps-bra
   "@long-head-of-triceps-brachii-o @lateral-head-of-triceps-brachii-o @medial-head-of-triceps-brachii-o", "@triceps-brachii-muscle-e", h=(4, 12))
 own("brachialis-muscle")
 c("biceps-brachii", "long-head-of-biceps-brachii short-head-of-biceps-brachii", "@long-head-of-biceps-brachii-o @short-head-of-biceps-brachii-o", "@biceps-brachii-muscle-e", pull="humerus")
-c("teres-major-muscle", "teres-major-muscle", "@teres-major-muscle-o", "humerus~3.5", limb=0)
+c("teres-major-muscle", "teres-major-muscle", "@teres-major-muscle-o", "humerus~3.5", smooth=0.1, limb=0)
 c("serratus-anterior-muscle", "serratus-anterior-muscle", "@serratus-anterior-muscle-e*", "@serratus-anterior-muscle-o", sheet=1, hs=2.0, h=(5, 12), hull=1, limb=0)
 own("pectoralis-minor-muscle", limb=0, hull=1, sheet=1, hs=1.6)
 c("subclavius-muscle", "subclavius-muscle", "rib1~3.5", "@subclavius-muscle-o", limb=0)
@@ -62,7 +63,7 @@ own("levator-scapulae", limb=0)
 c("rhomboids", "rhomboid-major-muscle rhomboid-minor-muscle", "mid", "@rhomboid-major-muscle-e @rhomboid-minor-muscle-e", sheet=1, hs=2.0, h=(5, 11), hull=1, limb=0)
 c("pectoralis-major", "clavicular-head-of-pectoralis-major-muscle sternocostal-head-of-pectoralis-major-muscle abdominal-part-of-pectoralis-major-muscle",
   "@pectoralis-major-muscle-o @sternocostal-head-of-pectoralis-major-muscle-e* @abdominal-part-of-pectoralis-major-muscle-o", "@pectoralis-major-muscle-e", sheet=1, hs=1.35, h=(5, 13), hull=1, limb=0)
-c("latissimus-dorsi-muscle", "latissimus-dorsi-muscle", "@latissimus-dorsi-muscle-o mid pelvis", "humerus~4", sheet=1, tension=0.07, hs=1.9, h=(5.5, 13), hull=1, vox=1.4, limb=0)
+c("latissimus-dorsi-muscle", "latissimus-dorsi-muscle", "@latissimus-dorsi-muscle-o mid pelvis", "humerus~4", sheet=1, tension=0.07, smooth=0.1, hs=1.9, h=(5.5, 13), hull=1, vox=1.4, limb=0)
 c("deltoid", "acromial-part-of-deltoid-muscle clavicular-part-of-deltoid-muscle scapular-spinal-part-of-deltoid-muscle",
   "@acromial-part-of-deltoid-muscle-o @clavicular-part-of-deltoid-muscle-o @scapular-spinal-part-of-deltoid-muscle-o", "@deltoid-muscle-e", h=(4, 11), hs=1.0, limb=0)
 c("trapezius", "ascending-part-of-trapezius-muscle descending-part-of-trapezius-muscle transverse-part-of-trapezius-muscle",
@@ -186,6 +187,6 @@ c("digastric", "posterior-belly-of-digastric-muscle intermediate-tendon-of-digas
 c("thyrohyoid-muscle", "thyrohyoid-muscle", "thyroid", "hyoid", vox=0.6, h=(3, 7))
 c("sternothyroid-muscle", "sternothyroid-muscle", "sternum~3 cart~3", "thyroid", vox=0.7, h=(3, 8))
 c("sternohyoid-muscle", "sternohyoid-muscle", "@sternohyoid-muscle-o sternum clavicle", "@sternohyoid-muscle-e hyoid", vox=0.7, h=(3, 8))
-c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", vox=0.7, h=(3, 8))
+c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", sling="clavicle~8", vox=0.7, h=(3, 8))
 c("sternocleidomastoid-muscle", "sternocleidomastoid-muscle", "@sternocleidomastoid-muscle-o*", "@sternocleidomastoid-muscle-e skull~3", **NK)
-c("platysma", "platysma", "low=clavicle+sternum^0.22", "mandible~5", sheet=1, hs=3.0, vox=0.9, h=(6, 12))
+c("platysma", "platysma", "low=clavicle+sternum^0.12 #sternocleidomastoid-muscle #trapezius", "mandible~5", sheet=1, hs=2.2, vox=0.9, h=(5, 9))

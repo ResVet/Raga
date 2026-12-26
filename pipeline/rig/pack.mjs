@@ -84,7 +84,7 @@ for (const t of TRACKS) {
   const meta = JSON.parse(fs.readFileSync(mf, 'utf8'));
   const parts = {};
   for (const p of meta.parts) {
-    const b = fs.readFileSync(`${work}sol/${t.id}.${p.name}.sol`);
+    const b = fs.readFileSync(`${work}sol/${t.id}.${p.name}.${process.env.RAGA_RAW ? "sol" : "fix"}`);
     let o = 0;
     const nc = b.readInt32LE(o), nk = b.readInt32LE(o + 4);
     o += 8;

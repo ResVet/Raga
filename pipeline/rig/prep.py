@@ -244,7 +244,7 @@ class Rig:
         self._tend = T
         rec = []
         dt = np.dtype([("x", "<f4", 3), ("a", "<i4"), ("b", "<i4"), ("w", "<f4"), ("u", "<f4"), ("tol", "<f4"), ("cl", "<i4")])
-        for u, end in ((0.0, q["o"]), (1.0, q["i"])):
+        for u, end in ((0.0, q["o"]), (1.0, q["i"]), (-1.0, q["sling"])):
             for spec in end:
                 for S, a, b, w, t, cl in self.points(spec, P, names, I):
                     r = np.zeros(len(S), dt)
@@ -290,10 +290,19 @@ class Rig:
             h.write(f"sdf {WORK}segs.sdf\nhull {len(self.segs) if hull else -1} {self.seg[hull] if hull else 0}\n")
             L = [("humerus", 1, "gh", "el"), ("radius", 1, "el", "wr1"), ("ulna", 1, "el", "wr1"), ("femur", 2, "hip", "kn"), ("tibia", 2, "kn", "an")]
             h.write(f"long {len(L)}\n" + "".join(f"{self.sid(s)} {g} {' '.join(map(str, self.J[a] + self.J[b]))}\n" for s, g, a, b in L))
+            up = {s["id"]: s["p"] for s in self.skel["segs"]}
+            free = [i for i, s in enumerate(self.segs) if {"clavicle-r", "femur-r"} & set(chain(s, up))]
+            h.write(f"arm {len(free)} {' '.join(map(str, free))}\n")
             h.write(f"clusters {len(self.table)}\n")
             for q in self.table:
                 pull = [self.sid(p) for p in q["pull"]]
                 h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} pull {len(pull)} {' '.join(map(str, pull))}\n")
+
+
+def chain(s, up):
+    while s:
+        yield s
+        s = up[s]
 
 
 def main():
@@ -309,7 +318,7 @@ def main():
             print(f"{n:38s} {s}", flush=True)
     r.job(WORK + "job.txt")
     r.job(WORK + "job-trunk.txt", None)  # the chest wall changes shape: contact with the single ribs instead
-    json.dump([dict(name=q["name"], m=q["m"], joint=bool(q.get("joint"))) for q in r.table], open(WORK + "clusters.json", "w"))
+    json.dump([dict(name=q["name"], m=q["m"], joint=bool(q.get("joint")), half=q["half"]) for q in r.table], open(WORK + "clusters.json", "w"))
 
 
 if __name__ == "__main__":
