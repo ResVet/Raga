@@ -188,7 +188,7 @@ export const MOVEMENTS: MovementDef[] = [
     prime: [DELT_S, 'infraspinatus-muscle', 'teres-minor-muscle'], assist: [TRAP_T, ...RHOMB], anta: [PEC_S, PEC_C, DELT_C], name: N('Abductio horizontalis', 'Horizontal abduction', 'Abduksi horizontal') },
 
   // ---------------------------------------------------------------- elbow and forearm
-  { joint: 'elbow', movement: 'flexion', track: 'el-flex', from: 0, to: 145, show: [deg('el.flex')], view: [-0.85, 0.1, 0.8],
+  { joint: 'elbow', movement: 'flexion', track: 'el-flex', from: 0, to: 140, show: [deg('el.flex')], view: [-0.85, 0.1, 0.8],
     prime: ['brachialis-muscle', ...BICEPS], assist: ['brachioradialis-muscle', ...PRON_TERES], anta: [...TRICEPS, 'anconeus-muscle'], name: N('Flexio', 'Flexion', 'Fleksi') },
   { joint: 'elbow', movement: 'extension', track: 'el-flex', from: 130, to: 0, show: [deg('el.flex')], view: [-1, 0.1, -0.55],
     prime: TRICEPS, assist: ['anconeus-muscle'], anta: ['brachialis-muscle', ...BICEPS, 'brachioradialis-muscle'], name: N('Extensio', 'Extension', 'Ekstensi') },
@@ -226,7 +226,7 @@ export const MOVEMENTS: MovementDef[] = [
     prime: ['abductor-pollicis-longus', 'abductor-pollicis-brevis'], assist: [], anta: ADP, name: N('Abductio', 'Abduction', 'Abduksi') },
   { joint: 'thumb', movement: 'adduction', track: 'th-abd', from: 45, to: -6, show: [deg('th.abd')], view: [-0.35, 0.05, 1],
     prime: ADP, assist: [], anta: ['abductor-pollicis-longus', 'abductor-pollicis-brevis'], name: N('Adductio', 'Adduction', 'Adduksi') },
-  { joint: 'thumb', movement: 'opposition', track: 'th-opp', from: 0, to: 78, show: [deg('th.opp')], view: [0.1, -0.05, 1],
+  { joint: 'thumb', movement: 'opposition', track: 'th-opp', from: 0, to: 62, show: [deg('th.opp')], view: [0.1, -0.05, 1],
     prime: ['opponens-pollicis-muscle'], assist: ['abductor-pollicis-brevis', ...FPB, 'opponens-digiti-minimi-muscle-of-hand'], anta: ['extensor-pollicis-longus', 'extensor-pollicis-brevis'], name: N('Oppositio', 'Opposition', 'Oposisi') },
 
   // ---------------------------------------------------------------- hip and knee

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bakes the movements from the models in public/models. On two cores all of it takes about an hour.
+# Bakes the movements from the models in public/models. On two cores all of it takes about half an hour.
 #
 #   pipeline/rig/bake.sh                 everything
 #   pipeline/rig/bake.sh kn-flex hp-abd  only these movements, on the skeleton and nodes of the last full run

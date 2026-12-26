@@ -7,35 +7,21 @@ flexion; the result goes into the pat_* tables of skeleton.json.
 """
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.spatial import cKDTree
 
 import frames as F
-from girdle import R, surface_points
+from girdle import R, bone_distance
 
 
 def main(verbose=False):
     e = F.eKn
-    fem = surface_points(["femur-r"], 0.0012)
-    fem = fem[np.linalg.norm(fem - F.kn, axis=1) < 0.075]
-    tree = cKDTree(fem)
-    VF, NF = F.V("femur-r"), F.N("femur-r")
-    near = np.linalg.norm(VF - F.kn, axis=1) < 0.08
-    VF, NF = VF[near], NF[near]
-    vt = cKDTree(VF)
-
-    def sdist(P):
-        d, j = tree.query(P)
-        _, k = vt.query(P)
-        s = np.sign(((P - VF[k]) * NF[k]).sum(1))
-        inside = (s < 0) & (d > 0.0004)
-        return np.where(inside, -d, d)
-
+    sdist = bone_distance("femur-r", F.kn, 0.075)
     P = F.V("patella-r")
     c = P.mean(0)
     back = P[(P - c) @ F.Z < -0.002]
     d0 = sdist(back)
     keep = back[d0 < np.quantile(d0, 0.45)]
     g0 = np.quantile(sdist(keep), 0.06)
+    whole = P[:: max(1, len(P) // 700)]  # in deep flexion the upper pole comes to lie on the condyles too
     apex = P[P[:, 1] < np.quantile(P[:, 1], 0.03)].mean(0)
     tt = F.lm("tibial-tuberosity")
     L0 = np.linalg.norm(apex - tt)
@@ -56,7 +42,8 @@ def main(verbose=False):
             a = M @ apex + t
             lo = np.quantile(d, 0.06)
             sink = np.minimum(d - g0 * 0.6, 0)
-            return np.r_[(np.linalg.norm(a - ttk) - L0) / 0.0006, (lo - g0) / 0.0005, sink / 0.0015 / np.sqrt(len(d)) * 4, (x[0] - 0.66 * k) / 6]
+            into = np.minimum(sdist(whole @ M.T + t) - 0.0006, 0)
+            return np.r_[(np.linalg.norm(a - ttk) - L0) / 0.0006, min(lo - g0, 0) / 0.0005, max(lo - g0, 0) / 0.0015, sink / 0.0015 / np.sqrt(len(d)) * 4, into / 0.001 / np.sqrt(len(into)) * 8, (x[0] - 0.66 * k) / 6]
 
         best = None
         for s in (x * k / max(k - 10, 1), np.array([0.66 * k, 0, 0]), x):
@@ -69,7 +56,7 @@ def main(verbose=False):
         if verbose:
             a = M @ apex + t
             d = sdist(keep @ M.T + t)
-            print("knee", k, "patella turn %.1f  y %.1f mm  z %.1f mm" % (x[0], x[1] * 1000, x[2] * 1000), "ligament %.1f mm (rest %.1f)" % (np.linalg.norm(a - ttk) * 1000, L0 * 1000), "gap %.1f (rest %.1f) deepest %.1f" % (np.quantile(d, 0.06) * 1000, g0 * 1000, d.min() * 1000))
+            print("knee", k, "patella turn %.1f  y %.1f mm  z %.1f mm" % (x[0], x[1] * 1000, x[2] * 1000), "ligament %.1f mm (rest %.1f)" % (np.linalg.norm(a - ttk) * 1000, L0 * 1000), "gap %.1f (rest %.1f) deepest %.1f" % (np.quantile(d, 0.06) * 1000, g0 * 1000, sdist(whole @ M.T + t).min() * 1000))
     rows = np.array(rows)
     return {
         "pat_rot": [ks, [round(v, 2) for v in rows[:, 1]]],

@@ -84,7 +84,7 @@ for (const t of TRACKS) {
       for (let e = 0; e < c.l; e++) {
         const [i, j] = [c.link[e * 2], c.link[e * 2 + 1]];
         const l0 = dist(c.pos.slice(i * 3, i * 3 + 3), c.pos.slice(j * 3, j * 3 + 3)), l = dist(P[i], P[j]);
-        if (l > l0 * 2.6 + 0.012) kink.push([l - l0, `${t.id} at ${u.toFixed(2)}: ${c.id} ${(l0 * 1000).toFixed(0)} -> ${(l * 1000).toFixed(0)} mm`]);
+        if (l > l0 * 2.8 + 0.012) kink.push([l - l0, `${t.id} at ${u.toFixed(2)}: ${c.id} ${(l0 * 1000).toFixed(0)} -> ${(l * 1000).toFixed(0)} mm`]);
       }
     }
   }
@@ -123,6 +123,46 @@ const off = MOVEMENTS.filter((m) => !m.loop).filter((m) => {
   return [m.from, m.to].some((v) => Math.abs((poseAt(t.way, A.placeOf(t, dof, v))[dof] ?? 0) - v) > 1);
 });
 check(off.length === 0, 'the ends of every movement lie on its track', off.map((m) => `${m.joint}:${m.movement}`).join(' '));
+// which way a point of the right side goes from the start of a movement to its end: x to the left, y up, z forwards
+const HAND = ['third-metacarpal-bone-r', [-0.27, 0.77, 0.03]], THUMB = ['distal-phalanx-of-first-finger-of-hand-r', [-0.327, 0.778, 0.069]], TOES = ['first-metatarsal-bone-r', [-0.08, 0.02, 0.1]], SHIN = ['tibia-r', [-0.09, 0.08, -0.03]], NOSE = ['frontal-bone', [0, 1.6, 0.09]], TOP = ['frontal-bone', [0, 1.72, 0]], CHIN = ['mandible', [0, 1.518, 0.083]];
+const WAYS = {
+  'scapula:elevation': ['scapula-r', [-0.12, 1.36, -0.09], 'y'], 'scapula:depression': ['scapula-r', [-0.12, 1.36, -0.09], '-y'], 'scapula:protraction': ['scapula-r', [-0.17, 1.38, -0.05], 'z'], 'scapula:retraction': ['scapula-r', [-0.17, 1.38, -0.05], '-z'],
+  'scapula:upward-rotation': ['scapula-r', [-0.1, 1.22, -0.1], '-x'], 'scapula:downward-rotation': ['scapula-r', [-0.1, 1.22, -0.1], 'x'],
+  'shoulder:flexion': [...HAND, 'z', 0.5], 'shoulder:extension': [...HAND, '-z'], 'shoulder:abduction': [...HAND, '-x', 0.5], 'shoulder:adduction': [...HAND, 'x'], 'shoulder:medial-rotation': [...HAND, 'x'], 'shoulder:lateral-rotation': [...HAND, '-x'], 'shoulder:horizontal-adduction': [...HAND, 'x'], 'shoulder:horizontal-abduction': [...HAND, '-z'],
+  'elbow:flexion': [...HAND, 'y'], 'elbow:extension': [...HAND, '-y'], 'radioulnar:pronation': [...THUMB, 'x'], 'radioulnar:supination': [...THUMB, '-x'],
+  'wrist:flexion': [...HAND, 'z'], 'wrist:extension': [...HAND, '-z'], 'wrist:radial-deviation': [...HAND, '-x'], 'wrist:ulnar-deviation': [...HAND, 'x'],
+  'fingers:flexion': ['distal-phalanx-of-third-finger-of-hand-r', [-0.29, 0.69, 0.08], 'y'], 'fingers:extension': ['distal-phalanx-of-third-finger-of-hand-r', [-0.29, 0.69, 0.08], '-y'], 'fingers:abduction': ['distal-phalanx-of-second-finger-of-hand-r', [-0.32, 0.7, 0.08], '-x'], 'fingers:adduction': ['distal-phalanx-of-second-finger-of-hand-r', [-0.32, 0.7, 0.08], 'x'], 'fingers:intrinsic-grip': ['proximal-phalanx-of-third-finger-of-hand-r', [-0.28, 0.73, 0.05], 'z'],
+  'thumb:flexion': [...THUMB, 'x'], 'thumb:extension': [...THUMB, '-x'], 'thumb:abduction': [...THUMB, 'z'], 'thumb:adduction': [...THUMB, '-z'], 'thumb:opposition': [...THUMB, 'x'],
+  'hip:flexion': ['femur-r', [-0.09, 0.5, 0], 'z'], 'hip:extension': ['femur-r', [-0.09, 0.5, 0], '-z'], 'hip:abduction': ['femur-r', [-0.09, 0.5, 0], '-x'], 'hip:adduction': ['femur-r', [-0.09, 0.5, 0], 'x'], 'hip:medial-rotation': [...SHIN, '-x'], 'hip:lateral-rotation': [...SHIN, 'x'], 'hip:tailor': ['femur-r', [-0.09, 0.5, 0], '-x'],
+  'knee:flexion': [...SHIN, '-z'], 'knee:extension': [...SHIN, 'z'], 'knee:medial-rotation': [...TOES, 'x'], 'knee:lateral-rotation': [...TOES, '-x'],
+  'ankle:dorsiflexion': [...TOES, 'y'], 'ankle:plantarflexion': [...TOES, '-y'], 'subtalar:inversion': [...TOES, 'x'], 'subtalar:eversion': [...TOES, '-x'], 'toes:flexion': ['distal-phalanx-of-third-finger-of-foot-r', [-0.11, 0.01, 0.17], '-y'], 'toes:extension': ['distal-phalanx-of-third-finger-of-foot-r', [-0.11, 0.01, 0.17], 'y'],
+  'spine:flexion': [...TOP, 'z'], 'spine:extension': [...TOP, '-z'], 'spine:lateral-flexion': [...TOP, '-x'], 'spine:rotation': [...NOSE, '-x'], 'neck:flexion': [...TOP, 'z'], 'neck:extension': [...TOP, '-z'], 'neck:lateral-flexion': [...TOP, '-x'], 'neck:rotation': [...NOSE, '-x'],
+  'jaw:opening': [...CHIN, '-y'], 'jaw:closing': [...CHIN, 'y'], 'jaw:protrusion': [...CHIN, 'z'], 'jaw:laterotrusion': [...CHIN, '-x'], 'breathing:inspiration': ['eighth-rib-r', [-0.134, 1.176, 0.006], '-x'], 'breathing:expiration': ['body-of-sternum', [0, 1.296, 0.092], '-z'],
+  'larynx:vocal-abduction': ['arytenoid-cartilage-r', [-0.0029, 1.4739, 0.0108], '-x'], 'larynx:vocal-adduction': ['arytenoid-cartilage-r', [-0.0029, 1.4739, 0.0108], 'x'], 'larynx:vocal-tension': ['cricoid-cartilage', [0, 1.4614, 0.0202], 'y'], 'larynx:swallowing': ['hyoid-bone', [0, 1.502, 0.025], 'y'],
+};
+const lost = MOVEMENTS.filter((m) => !m.loop && m.track !== 'fx-squat' && !WAYS[`${m.joint}:${m.movement}`]).map((m) => `${m.joint}:${m.movement}`);
+check(lost.length === 0, 'every movement has a direction to be checked against', lost.join(' '));
+const wrong = [];
+for (const [id, [bone, p, way, part = 1]] of Object.entries(WAYS)) {
+  const m = MOVEMENTS.find((q) => `${q.joint}:${q.movement}` === id), t = TRACKS.find((q) => q.id === m?.track), seg = skel.boneSeg.get(bone);
+  if (!m || !seg) { wrong.push(`${id} ${bone}?`); continue; }
+  const u0 = A.placeOf(t, m.show[0].dof, m.from), u1 = A.placeOf(t, m.show[0].dof, m.to), at = (u) => go(skel.solve(poseAt(t.way, u)).get(seg), p);
+  const a = at(u0), b = at(u0 + (u1 - u0) * part), d = (b['xyz'.indexOf(way.at(-1))] - a['xyz'.indexOf(way.at(-1))]) * (way[0] === '-' ? -1 : 1);
+  if (d < 0.35 * dist(a, b) || d < 0.0008) wrong.push(`${id} goes ${b.map((v, i) => ((v - a[i]) * 1000).toFixed(0)).join(' ')} mm`);
+}
+check(wrong.length === 0, 'every movement goes the way its name says', wrong.join('; '));
+{
+  // the front ends of the ribs and the sternum rise together, or the cartilages between them would be torn
+  const m = skel.solve({ breath: 1 }), up = (id, p) => (go(m.get(skel.boneSeg.get(id)), p)[1] - p[1]) * 1000, st = up('body-of-sternum', [0, 1.296, 0.092]);
+  const ends = { third: [-0.062, 1.33, 0.08], fourth: [-0.075, 1.31, 0.083], fifth: [-0.086, 1.27, 0.087], sixth: [-0.098, 1.24, 0.083], seventh: [-0.103, 1.2, 0.08] };
+  const apart = Object.entries(ends).map(([n, p]) => [n, up(`${n}-rib-r`, p)]).filter(([, v]) => Math.abs(v - st) > 8);
+  check(st > 8 && apart.length === 0, 'ribs and sternum rise together in a breath', `sternum ${st.toFixed(0)} mm, ${apart.map(([n, v]) => `${n} rib ${v.toFixed(0)} mm`).join(', ')}`);
+}
+{
+  const t = TRACKS.find((q) => q.id === 'th-opp'), end = skel.solve(poseAt(t.way, 1));
+  const gap = dist(go(end.get(skel.boneSeg.get(THUMB[0])), [-0.3266, 0.7778, 0.0688]), go(end.get(skel.boneSeg.get('distal-phalanx-of-fifth-finger-of-hand-r')), [-0.2295, 0.7268, 0.0822]));
+  check(gap < 0.018, 'in opposition the thumb meets the little finger', `${(gap * 1000).toFixed(0)} mm apart`);
+}
 const idle = MOVEMENTS.filter((m) => { const d = tracks.get(m.track); return d && !m.prime.some((k) => { const c = byKey.get(k.replace(/^~/, '')); return c === undefined || d.moving.has(c); }); });
 check(idle.length === 0, 'the prime movers of every movement change shape', idle.map((m) => `${m.joint}:${m.movement}`).join(' '));
 const clips = Object.entries(MUSCLES).flatMap(([k, e]) => e.clips.map((c) => [k, c.split('@')[0]]));

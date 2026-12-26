@@ -58,7 +58,7 @@ Shape
 |  |  |   bone at the bottom)                                             |             | |
 |  +--+                                                                 +-------------+ |
 |  [body map]                                                                           |
-|                [ motion bar: play  Flexio cubiti   0 deg ----o---- 140 deg   1x  loop ] |
+|              [ motion bar: play  goniometer  Flexio cubiti 84 deg  ----o----  1x  loop ] |
 |                [ instrument tray: explode  cut  x-ray  isolate  views  photo  reset ]   |
 +---------------------------------------------------------------------------------------+
 ```
@@ -76,24 +76,34 @@ Shape
 
 ## Layout (phone)
 
-- Header collapses to wordmark, search button and graphics toggle; search opens full width.
+- Header collapses to wordmark, mode menu, search button and graphics level; search opens full width.
 - Depth gauge becomes a slim vertical column on the left edge (44px), labels appear while dragging.
 - Specimen tag becomes a bottom glass sheet with three heights (peek with the Latin name, half, full).
-- Instrument tray becomes a horizontal scroller pinned above the safe area; motion bar above it.
+- Instrument tray becomes a horizontal scroller pinned above the safe area; the motion bar above it has two rows.
+- Held sideways, the sheet turns into a panel at the right edge, and the tray or the motion bar takes one line at the
+  foot. The model keeps the middle.
 
-## Motion
+## Movement desk
 
-Selecting a muscle with a known action shows "Play action" in the tag (for example "Flexio articulationis
-cubiti" for m. biceps brachii). The motion bar shows the clip name in Latin, the joint angle live
-("118 deg"), a scrubber, play/pause, speed (0.5x, 1x, 2x) and loop. The contracting muscle glows eosin and
-thickens; antagonists tint violet while they lengthen. Motion mode lists every joint and its movements.
+The panel of the Motion tab has a line figure with a dot on every joint, like a marionette. A tap on a dot shows the
+movements of that joint. Each one carries a small fan: the arc of its range, drawn from the anatomical position, so
+that 165 degrees of abduction and 50 of extension can be told apart at a glance. The motion bar has a goniometer whose
+arm turns with the joint, the angle in figures, a scrubber with a mark where the movement turns back, speed, loop and
+"only the working muscles". For the arm it splits the angle between scapula and humerus, for walking it becomes a ring
+of stance and swing. Below the movements stand the muscles by role; in walking each one has a strip that shows when it
+is active.
+
+Working muscles light up in a clear red, those that give way turn violet.
 
 ## Quiz
 
-- Deck picker: decks are glass microscope slides laid on the backdrop, each with a frosted label end carrying
-  the practical code (PA2) and the title, and stats on the clear part. No generic card grid.
-- Station: a glass placard top centre with the station number set large and a ring timer for OSPE mode; the
-  answer field is a glass strip at the bottom; feedback slides up as a glass card with the Latin answer.
+- Deck picker: decks are glass microscope slides, each with a frosted label end carrying the practical code (PA2) and
+  the title, and a cover slip with a stained section. The section is the tissue the practical is about, drawn in
+  `src/ui/tissue.ts`: osteons, cartilage, trabeculae, muscle along and across, airway epithelium, myocardium, an artery
+  with its vein and nerve, motor end plates, a blood smear. Its Latin name stands on the label.
+- Station: on wide screens and on phones held sideways the placard with the station number, the answer field and the
+  feedback stand in a column beside the model. On upright phones the placard is at the top and the answer at the foot.
+  OSPE mode adds a ring timer.
 
 ## Motion of the interface
 

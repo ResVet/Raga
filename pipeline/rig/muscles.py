@@ -18,6 +18,8 @@ An end is a list of:
 `loose`: near the upper and the lower joint the fascia of the limb lets go of a muscle that lifts off the bones when the joint
 bends; its hold grows over about twice this length (mm).
 `skip`: muscles solved before this one that it need not keep clear of. With a `+` only clear.c lays it over them.
+`over`: takes part whenever one of these moves underneath it, even if its own ends stay where they are.
+`groove`: the bone whose groove holds the tendon at the wrist; the others go over to the radius on their way down.
 `fine`: how much closer the points for the app lie in tendons than in flesh.
 `half`: an unpaired muscle of which only the right half is solved; the left half is its mirror image.
 `!joint:radius` leaves out everything within so many millimetres of a joint centre.
@@ -27,9 +29,9 @@ TOUCH = 1  # keeps clear of the muscles underneath while it is worked out; the t
 LIMB = 0  # 1 arm, 2 leg: bellies are held beside the long bones of their own limb by its fascia
 
 
-def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None, fine=1.0, loose=(0, 0), kink=22, skip=""):
+def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None, fine=1.0, loose=(0, 0), kink=22, skip="", over="", groove=""):
     C.append(dict(name=name, m=members.split(), o=o.split(), i=i.split(), sheet=sheet, tension=tension, tendon=tendon, smooth=smooth,
-                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch, fine=fine, loose=loose, kink=kink, skip=skip.split()))
+                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch, fine=fine, loose=loose, kink=kink, skip=skip.split(), over=over.split(), groove=groove))
 
 
 def own(name, extra="", **k):
@@ -99,7 +101,7 @@ own("extensor-pollicis-brevis", pull=W + " mc1 pp1", **HANDV)
 own("abductor-pollicis-longus", pull=W + " mc1", **HANDV)
 for n in ("extensor-carpi-radialis-brevis", "extensor-carpi-radialis-longus"):
     c(n, n, "@common-extensor-tendon-o~5" if n.endswith("brevis") else f"@{n}-o", f"@{n}-e", pull=W, vox=0.8, h=(3.5, 10))
-c("extensor-carpi-ulnaris", "ulnar-head-of-extensor-carpi-ulnaris humeral-head-of-extensor-carpi-ulnaris", "@common-extensor-tendon-o~7 @extensor-carpi-ulnaris-o ulna~3!wr1:120", "mc5~4", pull=W, vox=0.8, h=(3.5, 10))
+c("extensor-carpi-ulnaris", "ulnar-head-of-extensor-carpi-ulnaris humeral-head-of-extensor-carpi-ulnaris", "@common-extensor-tendon-o~7 @extensor-carpi-ulnaris-o ulna~3!wr1:120", "mc5~4", pull=W, vox=0.8, h=(3.5, 10), groove="ulna")
 c("extensor-digiti-minimi", "extensor-digiti-minimi", "@common-extensor-tendon-o~9", "pp5 mp5 dp5", pull=W + " pp5 mp5 dp5", **HANDV)
 c("extensor-digitorum", "extensor-digitorum", "@common-extensor-tendon-o~7", "@extensor-digitorum-e*", pull=W + " " + FI, **HANDV)
 own("brachioradialis-muscle", tension=0.1, fascia=0.08, smooth=0.6, vox=0.8, h=(3.5, 11))
@@ -193,14 +195,18 @@ c("masseter", "deep-part-of-masseter superficial-part-of-masseter", "@masseter-o
 # ------------------------------------------------------------------ neck
 TOUCH = 1
 NK = dict(vox=0.8, h=(3.4, 10))
+CHIN = "+mylohyoid-muscle +geniohyoid-muscle +stylohyoid-muscle +digastric"
 c("mylohyoid-muscle", "mylohyoid-muscle", "@mylohyoid-muscle-o", "hyoid~2.5 midline=hyoid+mandible", vox=0.6, h=(3, 8), sheet=1)
 c("geniohyoid-muscle", "geniohyoid-muscle", "mandible~3", "hyoid~2.5", vox=0.6, h=(3, 8))
 c("stylohyoid-muscle", "stylohyoid-muscle", "skull", "hyoid~3", vox=0.6, h=(3, 7))
 c("digastric", "posterior-belly-of-digastric-muscle intermediate-tendon-of-digastric-muscle anterior-belly-of-digastric-muscle", "skull", "@anterior-belly-of-digastric-muscle-e", sling="hyoid~5", vox=0.6, h=(3, 7))
 c("thyrohyoid-muscle", "thyrohyoid-muscle", "thyroid", "hyoid", vox=0.6, h=(3, 7))
 c("sternothyroid-muscle", "sternothyroid-muscle", "sternum~3 cart~3", "thyroid", vox=0.7, h=(3, 8))
-c("sternohyoid-muscle", "sternohyoid-muscle", "@sternohyoid-muscle-o sternum clavicle", "@sternohyoid-muscle-e hyoid", vox=0.7, h=(3, 8))
-c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", sling="loop=clavicle:-48:1435:4:10", vox=0.7, h=(3, 8))
+c("sternohyoid-muscle", "sternohyoid-muscle", "@sternohyoid-muscle-o sternum clavicle", "@sternohyoid-muscle-e hyoid", vox=0.7, h=(3, 8), kink=40, tension=0.12,
+  skip="+thyrohyoid-muscle +sternothyroid-muscle " + CHIN)  # the floor of the mouth comes down in front of it when the head bends
+c("omohyoid-muscle", "omohyoid-muscle", "@omohyoid-muscle-o", "@omohyoid-muscle-e hyoid", sling="loop=rib1:-48:1435:4:10", vox=0.7, h=(3, 8), kink=60, tension=0.08,
+  skip="+thyrohyoid-muscle +sternothyroid-muscle +sternohyoid-muscle +scalene-muscles " + CHIN)
 c("sternocleidomastoid-muscle", "sternocleidomastoid-muscle", "@sternocleidomastoid-muscle-o*", "@sternocleidomastoid-muscle-e skull~3", kink=70, tension=0.1,
   skip="+scalene-muscles +splenius +levator-scapulae digastric stylohyoid-muscle thyrohyoid-muscle sternothyroid-muscle sternohyoid-muscle omohyoid-muscle", **NK)  # runs straight; when the head goes back the muscles of the hyoid come forward beside it
-c("platysma", "platysma", "low=clavicle+sternum^0.12 #sternocleidomastoid-muscle #trapezius", "mandible~5", sheet=1, kink=50, hs=2.2, vox=0.9, h=(5, 9))
+c("platysma", "platysma", "low=clavicle+sternum^0.12 #sternocleidomastoid-muscle #trapezius", "mandible~5", sheet=1, kink=50, hs=2.2, vox=0.9, h=(5, 9),
+  over="digastric mylohyoid-muscle thyrohyoid-muscle sternohyoid-muscle omohyoid-muscle")

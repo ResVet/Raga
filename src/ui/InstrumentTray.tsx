@@ -2,7 +2,7 @@ import { useRef, useState, type ComponentType, type KeyboardEvent } from 'react'
 import type { ClipAxis } from '../engine/Engine';
 import { useApp, type AtlasState } from './ctx';
 import { useDismiss } from './hooks';
-import { IconCamera, IconCut, IconExplode, IconEye, IconFigure, IconIsolate, IconReset, IconSide, IconUndo, IconViews, IconXray } from './icons';
+import { IconCamera, IconCut, IconExplode, IconEye, IconFigure, IconIsolate, IconReset, IconShare, IconSide, IconUndo, IconViews, IconXray } from './icons';
 
 export type ViewName = 'anterior' | 'posterior' | 'left' | 'right' | 'superior';
 type Pop = 'explode' | 'cut' | 'side' | 'views';
@@ -19,6 +19,7 @@ interface Props {
   onReset: () => void;
   onView: (v: ViewName) => void;
   onShot: () => void;
+  onShare: () => void;
   motionLoaded: boolean;
   onRegions?: () => void;
   regionsOpen?: boolean;
@@ -63,6 +64,7 @@ export function InstrumentTray(p: Props) {
       { id: 'undo', Icon: IconUndo, label: t.undo, title: t.undoHelp, run: p.onUndo, disabled: !p.canUndo },
       { id: 'showall', Icon: IconEye, label: t.showAll, title: t.showAllHelp, run: p.onShowAll },
       { id: 'photo', Icon: IconCamera, label: t.photo, title: t.photoHelp, run: p.onShot },
+      { id: 'share', Icon: IconShare, label: t.share, title: t.shareHelp, run: p.onShare },
     ],
   ];
 

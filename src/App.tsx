@@ -115,6 +115,11 @@ export default function App() {
   const clipRun = useRef(0);
   /** movement named in the address the page was opened with */
   const [linkClip, setLinkClip] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('m'));
+  /** group or landmark named there, with the bone the landmark is on */
+  const [linkKey, setLinkKey] = useState(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    return h.get('k') ? { key: h.get('k')!, on: h.get('on') } : null;
+  });
   const player = engine?.motion ?? null;
 
   const setSettings = useCallback((p: Partial<Settings>) => {
@@ -447,11 +452,12 @@ export default function App() {
 
   // keep the URL pointing at the selection and the movement, so that it can be shared
   useEffect(() => {
-    if (!inAtlas || linkClip || !boot.done) return;
-    const parts = [sel?.type === 'structure' ? `s=${sel.id}` : '', loadedClip ? `m=${loadedClip.id}` : ''].filter(Boolean);
+    if (!inAtlas || linkClip || linkKey || !boot.done) return;
+    const at = !sel ? '' : sel.type === 'structure' ? `s=${sel.id}` : sel.type === 'landmark' ? `k=${sel.lm.k}&on=${sel.lm.on}` : `k=${sel.key}`;
+    const parts = [at, loadedClip ? `m=${loadedClip.id}` : ''].filter(Boolean);
     const h = parts.length ? `#${parts.join('&')}` : '';
     if (window.location.hash !== h) history.replaceState(null, '', h || window.location.pathname + window.location.search);
-  }, [sel, inAtlas, loadedClip, linkClip, boot.done]);
+  }, [sel, inAtlas, loadedClip, linkClip, linkKey, boot.done]);
 
   // ------------------------------------------------------------------ picking and hover
   useEffect(() => {
@@ -690,6 +696,20 @@ export default function App() {
     a.click();
   };
 
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      // a phone has its own sheet for this; on a computer the clipboard is quicker
+      if (compact && navigator.share) await navigator.share({ title: 'Raga', url });
+      else {
+        await navigator.clipboard.writeText(url);
+        toast(t.linkCopied);
+      }
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') toast(t.linkFailed);
+    }
+  };
+
   // ------------------------------------------------------------------ motion
   const playClip = async (clip: MotionClip) => {
     if (!player || !engine) return;
@@ -728,6 +748,17 @@ export default function App() {
     void playClip(clip);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkClip, boot.done, player, db]);
+
+  // open the group or landmark a link points at
+  useEffect(() => {
+    if (!linkKey || !boot.done || !db || !engine) return;
+    const { key, on } = linkKey;
+    setLinkKey(null);
+    const bone = on ? db.byId.get(on) : undefined;
+    if (bone) void showLayerFor(bone).then(() => onLandmark(key, bone.id));
+    else if (db.content.has(key) || db.byKey.has(key)) onKey(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkKey, boot.done, db, engine]);
 
   const stopClip = useCallback(() => {
     clipRun.current++;
@@ -883,6 +914,7 @@ export default function App() {
                     onReset={resetView}
                     onView={view}
                     onShot={shot}
+                    onShare={share}
                     motionLoaded={!!loadedClip}
                     onRegions={compact ? () => setRegionsOpen((v) => !v) : undefined}
                     regionsOpen={regionsOpen}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from './ctx';
+import { TISSUE_NAMES, tissue } from './tissue';
 import { DECKS, buildDeck, deckStats, dueQuestions, makeSession, optionText, questionIndex, type DeckDef, type QType, type Question } from '../quiz/decks';
 import { review } from '../quiz/srs';
 import { loadSession, saveSession, type SavedSession } from '../quiz/session';
@@ -306,23 +307,26 @@ function DeckPicker({ onOpen, version, saved, onResume, onDiscard, onReviewDue }
                   <span className="slide-label">
                     <span className="slide-code">{d.code}</span>
                     <span className="slide-title">{lang === 'id' ? d.idn : d.en}</span>
+                    <span className="slide-tissue latin">{TISSUE_NAMES[d.id]}</span>
                   </span>
                   <span className="slide-clear">
-                    <span className="slide-cover" aria-hidden="true">
-                      <Smear seed={i + 3} />
-                    </span>
+                    <Section deck={d.id} order={i} />
                     <span className="slide-info">
                       <span className="slide-blurb">{d.blurb[lang]}</span>
                       <span className="slide-stats">
                         <span>
                           <b className="num">{s.total}</b> {t.questions}
                         </span>
-                        <span>
-                          <b className="num">{s.due}</b> {t.dueShort}
-                        </span>
-                        <span>
-                          <b className="num">{s.mastered}</b> {t.mastered}
-                        </span>
+                        {s.due > 0 && (
+                          <span>
+                            <b className="num">{s.due}</b> {t.dueShort}
+                          </span>
+                        )}
+                        {s.mastered > 0 && (
+                          <span>
+                            <b className="num">{s.mastered}</b> {t.mastered}
+                          </span>
+                        )}
                       </span>
                       <span className="slide-meter" aria-hidden="true">
                         <i style={{ width: `${pct}%` }} />
@@ -339,33 +343,21 @@ function DeckPicker({ onOpen, version, saved, onResume, onDiscard, onReviewDue }
   );
 }
 
-/** A small stained section under the cover slip, different on every slide. */
-function Smear({ seed }: { seed: number }) {
-  let s = seed * 9301 + 49297;
-  const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-  const cells = Array.from({ length: 18 }, () => ({ x: 14 + r() * 72, y: 14 + r() * 72, rr: 7 + r() * 9 }));
-  const nuclei = Array.from({ length: 16 }, () => ({ x: 18 + r() * 64, y: 18 + r() * 64, rr: 1.6 + r() * 1.6 }));
-  return (
-    <svg viewBox="0 0 100 100" className="smear">
-      <defs>
-        <filter id={`sm${seed}`} x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="2.2" />
-        </filter>
-        <clipPath id={`sc${seed}`}>
-          <path d={`M50 ${8 + r() * 6}C${80 + r() * 10} 10 ${92} ${40 + r() * 10} ${86} 66C${80} 90 ${40} ${94} 22 80C6 66 8 30 50 ${8 + r() * 6}Z`} />
-        </clipPath>
-      </defs>
-      <g clipPath={`url(#sc${seed})`} filter={`url(#sm${seed})`}>
-        <rect width="100" height="100" fill="rgba(255,93,143,.16)" />
-        {cells.map((c, i) => (
-          <circle key={i} cx={c.x} cy={c.y} r={c.rr} fill="rgba(255,120,170,.28)" />
-        ))}
-        {nuclei.map((c, i) => (
-          <circle key={'n' + i} cx={c.x} cy={c.y} r={c.rr} fill="rgba(123,108,255,.75)" />
-        ))}
-      </g>
-    </svg>
-  );
+/** The stained section under a cover slip: the tissue that the practical is about. */
+function Section({ deck, order = 0 }: { deck: string; order?: number }) {
+  const holder = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    // one after the other, so that the page is there first
+    const tm = window.setTimeout(() => {
+      const copy = document.createElement('canvas'), from = tissue(deck);
+      copy.width = from.width;
+      copy.height = from.height;
+      copy.getContext('2d')?.drawImage(from, 0, 0);
+      holder.current?.replaceChildren(copy);
+    }, order * 24);
+    return () => window.clearTimeout(tm);
+  }, [deck, order]);
+  return <span className="slide-cover" ref={holder} aria-hidden="true" />;
 }
 
 // ------------------------------------------------------------------ setup
@@ -392,7 +384,11 @@ function Setup(p: {
       <div className="quiz-scroll">
         <section className="setup glass">
           <div className="setup-slide" aria-hidden="true">
-            <span className="slide-code">{d.code}</span>
+            <span className="slide-label">
+              <span className="slide-code">{d.code}</span>
+              <span className="slide-tissue latin">{TISSUE_NAMES[d.id]}</span>
+            </span>
+            <Section deck={d.id} />
           </div>
           <h1>{lang === 'id' ? d.idn : d.en}</h1>
           <p className="lede">{d.blurb[lang]}</p>

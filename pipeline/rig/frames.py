@@ -182,14 +182,14 @@ for n, k in enumerate(order):
     bone = "axis-c2" if k == "c2" else vname(k)
     seg(k, prev, [bone], [
         rot(c, fwd, (reg + ".lat", w)),
-        rot(c, axis, (reg + ".rot", wr)),
+        rot(c, -axis, (reg + ".rot", wr)),  # to the right
         rot(c, X, (reg + ".flex", w)),
     ])
     prev = k
 # atlas and skull: half of the turning of the head happens between atlas and axis
 dens = lm("dens-axis")
 dens = np.array([0, dens[1], dens[2]])
-seg("c1", "c2", ["atlas-c1"], [rot(dens, Y, ("cer.rot", 0.46)), rot(dens, X, ("cer.flex", 0.08), ("nod", 0.3))])
+seg("c1", "c2", ["atlas-c1"], [rot(dens, -Y, ("cer.rot", 0.46)), rot(dens, X, ("cer.flex", 0.08), ("nod", 0.3))])
 oc = lm("occipital-condyle")
 oc = np.array([0, oc[1] + 0.012, oc[2]])
 skull = [i for i in all_ids if not re.search(r"vertebra|rib|cartilage-of|sternum|xiphoid|sacrum|coccyx|hyoid|thyroid-c|cricoid|arytenoid|corniculate|atlas|axis|lower-|mandible", i)
@@ -208,7 +208,7 @@ tmj = np.array([0, cm[1] - 0.006, cm[2]])
 low_teeth = [i for i in all_ids if i.startswith("lower-")]
 seg("mandible", "skull", ["mandible"] + sorted(low_teeth), [
     mov([0, -0.35, 1], ("jaw.open", 0.011 / 30), ("jaw.pro", 0.006)),
-    mov(X, ("jaw.lat", 0.006)),
+    mov(-X, ("jaw.lat", 0.006)),  # to the right
     rot(tmj, X, ("jaw.open", 1)),
 ])
 J["tmj"] = tmj
@@ -223,7 +223,7 @@ aas = lm("arytenoid-articular-surface")
 Pa = V("arytenoid-cartilage-r")
 base_ary = Pa[Pa[:, 1] < np.quantile(Pa[:, 1], 0.25)].mean(0)
 # the arytenoid rocks and glides on the sloping shoulder of the cricoid
-ary_axis = unit([-0.35, 0.9, -0.25])
+ary_axis = unit([0.35, -0.9, 0.25])  # its vocal process swings out
 seg("arytenoid-r", "cricoid", ["arytenoid-cartilage-r", "corniculate-cartilage-r"], [
     rot(base_ary, ary_axis, ("lar.abd", 1)), mov([-1, -0.35, 0], ("lar.abd", 0.0011 / 25)),
 ])
@@ -250,19 +250,19 @@ for n in range(1, 13):
     ends = P[np.argsort(-np.linalg.norm(P - headp, axis=1))[:20]].mean(0)
     J[f"rib{n}"] = (headp, ax)
 # angles at full (deep) inspiration, in degrees about the neck of each rib
-RANG = {1: 4.5, 2: 5.5, 3: 6.5, 4: 7, 5: 7.5, 6: 8, 7: 8.5, 8: 9, 9: 9, 10: 8.5, 11: 6, 12: 3}
+RANG = {1: 4.8, 2: 6, 3: 6.6, 4: 6.2, 5: 5.5, 6: 5.2, 7: 5.2, 8: 5.2, 9: 5.2, 10: 4.9, 11: 3.6, 12: 2}
 # bucket handle: the lower ribs also swing out about a front-to-back axis
-RBUC = {1: 0, 2: .5, 3: 1, 4: 1.6, 5: 2.4, 6: 3.4, 7: 4.4, 8: 5, 9: 5, 10: 4.5, 11: 3, 12: 1.5}
+RBUC = {1: 0, 2: .5, 3: .8, 4: 1.1, 5: 1.4, 6: 1.8, 7: 2.2, 8: 2.5, 9: 2.5, 10: 2.3, 11: 1.6, 12: .8}
 for n in range(1, 13):
     h, t, ax = RIB[n]
-    # rotating about the neck (pointing from tubercle to head) lifts the front end
+    # rotating about the neck (pointing from the head out to the tubercle) lifts the front end
     seg(f"rib{n}-r", f"t{n}", [f"{ORD[n-1]}-rib-r"], [
         rot(h, Z, ("breath", -RBUC[n])),
-        rot(h, -ax, ("breath", RANG[n])),
+        rot(h, ax, ("breath", RANG[n])),
     ])
 st_top = V("manubrium-of-sternum")
 seg("sternum", "t4", ["manubrium-of-sternum", "body-of-sternum", "xiphoid-process"], [
-    mov([0, 0.35, 0.94], ("breath", 0.012)), mov(Y, ("breath", 0.011)),
+    mov([0, 0.35, 0.94], ("breath", 0.009)), mov(Y, ("breath", 0.012)),
     rot([0, st_top[:, 1].max(), st_top[:, 2].mean()], X, ("breath", -2.2)),
 ])
 
@@ -295,15 +295,15 @@ def GD(k, sign):
 
 
 seg("clavicle-r", "sternum", ["clavicle-r"], [
-    rot(sc, Y, *GD("retr", 1)),
+    rot(sc, Y, *GD("retr", 1), ("breath", -3)),  # the sternum comes forward in a breath, the blade stays on the back of the ribs
     rot(sc, fwdc, *GD("elev", -1)),
     rot(sc, clong, ("arm.ab", 1, "clav_ax_ab"), ("arm.fl", 1, "clav_ax_fl")),
 ])
 seg("scapula-r", "clavicle-r", ["scapula-r"], [
-    rot(ac, Y, *GD("ir", 1)),
-    rot(ac, s_n, *GD("up", 1)),
-    rot(ac, s_x, *GD("tilt", 1)),
-], frame="sternum")
+    rot(ac, Y, *GD("ir", 1), ("breath", 2)),
+    rot(ac, s_n, *GD("up", 1), ("breath", 1)),
+    rot(ac, s_x, *GD("tilt", 1), ("breath", -3)),
+], frame="t4")
 
 eEl = posx(lm("medial-epicondyle-of-humerus") - lm("lateral-epicondyle-of-humerus"))
 midEl = (lm("medial-epicondyle-of-humerus") + lm("lateral-epicondyle-of-humerus")) / 2
@@ -317,7 +317,7 @@ seg("humerus-r", "scapula-r", ["humerus-r"], [
     rot(gh, X, ("sh.flex", -1)),
     rot(gh, Z, ("sh.abd", -1)),
     rot(gh, unit(el - gh), ("sh.rot", -1), ("arm.ab", -1, "auto_rot")),
-], frame="sternum")
+], frame="t4")
 seg("ulna-r", "humerus-r", ["ulna-r"], [rot(el, eEl, ("el.flex", -1))])
 seg("radius-r", "ulna-r", ["radius-r"], [rot(rh, unit(uh - rh), ("ra.pro", -1))])
 
@@ -419,8 +419,8 @@ for (c, H, along), (wa, ratio, lg) in zip(cs, w):
 J["thumb"] = (cmc, tpts, taxes)
 seg("mc1-r", "carp2-r", [mc(1)] + [i for i in all_ids if i == "sesamoid-bones-of-hand-r"], [
     rot(cmc, palm, ("th.flex", 1)),  # in the plane of the palm, toward the little finger
-    rot(cmc, perp(np.cross(palm, tl), tl), ("th.abd", 1)),  # away from the palm
-    rot(cmc, tl, ("th.opp", 1)),
+    rot(cmc, perp(np.cross(tl, palm), tl), ("th.abd", 1)),  # forwards, away from the palm
+    rot(cmc, -tl, ("th.opp", 1)),  # the pulp turns to the other fingers
 ])
 seg("pp1-r", "mc1-r", [hand(1, "proximal")], [rot(tpts[0], taxes[0], ("th.mcp", 1))])
 seg("dp1-r", "pp1-r", [hand(1, "distal")], [rot(tpts[1], taxes[1], ("th.ip", 1))])

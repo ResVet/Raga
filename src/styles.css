@@ -2415,10 +2415,6 @@ details.more p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 24px;
 }
-.slides li:nth-child(4n + 2),
-.slides li:nth-child(4n + 3) {
-  transform: translateY(10px);
-}
 .slide {
   width: 100%;
   aspect-ratio: 3.3 / 1;
@@ -2481,10 +2477,25 @@ details.more p {
   background: rgba(255, 255, 255, 0.05);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
-.smear {
+.slide-cover canvas {
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: 2px;
+  animation: develop 0.7s var(--ease) both;
+}
+@keyframes develop {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+/* what is on the slide, written on its label as in a real box of sections */
+.slide-tissue {
+  margin-top: auto;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: rgba(43, 34, 99, 0.82);
 }
 .slide-info {
   min-width: 0;
@@ -2537,16 +2548,28 @@ details.more p {
   border-radius: var(--r-panel);
 }
 .setup-slide {
-  display: inline-flex;
-  align-items: center;
-  height: 36px;
-  padding: 0 14px;
+  float: right;
+  display: flex;
+  width: min(236px, 46%);
+  height: 96px;
+  margin: 0 0 12px 18px;
+  overflow: hidden;
   border-radius: var(--r-slide);
-  color: var(--hema-0);
-  background: linear-gradient(172deg, rgba(246, 243, 255, 0.93), rgba(222, 215, 250, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 16px 30px -20px rgba(4, 2, 20, 0.9);
+}
+.setup-slide .slide-label {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 11px 10px 9px 12px;
 }
 .setup-slide .slide-code {
-  font-size: 19px;
+  font-size: 23px;
+}
+.setup-slide .slide-cover {
+  align-self: center;
+  height: 76px;
+  margin: 0 10px;
 }
 .setup h1,
 .results h1 {
@@ -3050,13 +3073,6 @@ details.more p {
     transform: translateY(14px);
   }
 }
-/* behind the pages the model is only a shade */
-.viewport {
-  transition: opacity 0.4s var(--ease);
-}
-.stage:has(.quiz-scroll) .viewport {
-  opacity: 0.2;
-}
 
 /* what to do right now: an unfinished session, cards that are due */
 .deck-now {
@@ -3437,15 +3453,23 @@ tbody th {
 }
 
 /* ---------------------------------------------------------------- narrower desktops */
-@media (min-width: 721px) and (max-width: 1199px) {
-  :root {
-    --tag-w: 336px;
+/* where the tools have less room than their names need, the names give way (a phone scrolls them instead) */
+@media (min-width: 721px) and (min-height: 521px) {
+  .tray-dock {
+    container: dock / inline-size;
   }
+}
+@container dock (max-width: 790px) {
   .inst {
     width: 46px;
   }
   .inst-label {
     display: none;
+  }
+}
+@media (min-width: 721px) and (max-width: 1199px) {
+  :root {
+    --tag-w: 336px;
   }
   .nav-item {
     padding: 0 9px;
@@ -3690,9 +3714,6 @@ tbody th {
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  .slides li:nth-child(n) {
-    transform: none;
-  }
   .slide {
     aspect-ratio: auto;
     min-height: 124px;
@@ -3711,8 +3732,27 @@ tbody th {
     gap: 12px;
     padding: 10px 12px;
   }
-  .slide-cover {
-    display: none;
+  .slide-clear .slide-cover {
+    order: 1;
+    height: 66px;
+  }
+  .slide-info {
+    flex: 1;
+  }
+  .slide-blurb {
+    -webkit-line-clamp: 3;
+  }
+  .slide-tissue {
+    font-size: 11.5px;
+  }
+  .setup-slide {
+    float: none;
+    width: 100%;
+    height: 84px;
+    margin: 0 0 14px;
+  }
+  .setup-slide .slide-cover {
+    height: 66px;
   }
   .setup,
   .results {

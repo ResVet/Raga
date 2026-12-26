@@ -13,7 +13,7 @@
 typedef struct { int nx, ny, nz; float lo[3], hi[3], vx; int16_t *d; float c[3], r; int np; f3 *p; } Sdf;
 typedef struct {
   char name[80];
-  int n, ne, sheet, npull, pull[48], nskip, skip[16], hull, nohit, ride, limb, touch, rigid, side;
+  int n, ne, sheet, npull, pull[48], nskip, skip[16], nover, over[16], groove, hull, nohit, ride, limb, touch, rigid, side;
   float tension, tstiff, smooth, fascia, loose[2], kink;
   f3 *X, *Nn, *Nx, *Out, *fib, *nrm, *bi;
   float *vol, *tf, *half, *off, *two, *flat, *bd, *aw, *au, *wd, *h, *u;
@@ -27,6 +27,7 @@ typedef struct {
 static int nseg, nstep, nkey, *keys;
 static float *M; // nstep x nseg x 12, millimetres
 typedef struct { int s, limb; float a[3], u[3], l; } Long; static Long LG[16]; static int nlong; // long bones
+static int pairs[4][3], npair; // two bones side by side that turn about each other (radius, ulna), and the place of the first in the list
 static Sdf *G; static int nsdf, hullSdf = -1, hullSeg = 0;
 static uint8_t arm[MAXSEG]; // bones of the arm, shoulder blade included, and of the leg
 
@@ -318,15 +319,55 @@ static void align(const float *a, const float *b, float *R) {
   float Q[9] = {co + k * w[0] * w[0], k * w[0] * w[1] - w[2], k * w[0] * w[2] + w[1], k * w[0] * w[1] + w[2], co + k * w[1] * w[1], k * w[1] * w[2] - w[0], k * w[0] * w[2] - w[1], k * w[1] * w[2] + w[0], co + k * w[2] * w[2]};
   memcpy(R, Q, 36);
 }
-typedef struct { int n, *of; uint8_t *on; Strand *S; Curve *C; float *cR, *e, *e1; f3 *cr; } Placed;
+typedef struct { int n, *of; uint8_t *on; Strand *S; Curve *C; float *cR, *e, *e1, *W; f3 *cr; } Placed; // W: the share of every segment in carrying a node
 
+// Part of the way from one placement of a bone to that of the bone beside it, along the screw that joins them. Between
+// ulna and radius the flesh of the forearm turns like this; the mean of the two places would fall in towards the bones.
+static void between(const float *a, const float *b, float w, float *o) {
+  float A[9], B[9], Rl[9], t[3], n[3];
+  for (int u = 0; u < 3; u++) for (int v = 0; v < 3; v++) { A[u * 3 + v] = a[u * 4 + v]; B[u * 3 + v] = b[u * 4 + v]; }
+  for (int u = 0; u < 3; u++) for (int v = 0; v < 3; v++) { Rl[u * 3 + v] = 0; for (int e = 0; e < 3; e++) Rl[u * 3 + v] += B[u * 3 + e] * A[v * 3 + e]; }
+  for (int u = 0; u < 3; u++) t[u] = b[u * 4 + 3] - (Rl[u * 3] * a[3] + Rl[u * 3 + 1] * a[7] + Rl[u * 3 + 2] * a[11]);
+  float co = clampf(0.5f * (Rl[0] + Rl[4] + Rl[8] - 1), -1, 1), th = acosf(co); n[0] = Rl[7] - Rl[5]; n[1] = Rl[2] - Rl[6]; n[2] = Rl[3] - Rl[1];
+  if (th < 0.01f || norm3(n) < 1e-4f) { for (int e = 0; e < 12; e++) o[e] = a[e] + w * (b[e] - a[e]); return; }
+  float d = dot3(n, t), q[3], p[3], k = 0.5f / tanf(0.5f * th); for (int e = 0; e < 3; e++) q[e] = t[e] - d * n[e];
+  p[0] = 0.5f * q[0] + k * (n[1] * q[2] - n[2] * q[1]); p[1] = 0.5f * q[1] + k * (n[2] * q[0] - n[0] * q[2]); p[2] = 0.5f * q[2] + k * (n[0] * q[1] - n[1] * q[0]);
+  float c = cosf(w * th), s = sinf(w * th), f = 1 - c, T[9] = {c + f * n[0] * n[0], f * n[0] * n[1] - s * n[2], f * n[0] * n[2] + s * n[1], f * n[1] * n[0] + s * n[2], c + f * n[1] * n[1], f * n[1] * n[2] - s * n[0], f * n[2] * n[0] - s * n[1], f * n[2] * n[1] + s * n[0], c + f * n[2] * n[2]}, N[9]; mulm(T, A, N);
+  for (int u = 0; u < 3; u++) { for (int v = 0; v < 3; v++) o[u * 4 + v] = N[u * 3 + v]; float x = p[u] + w * d * n[u]; for (int e = 0; e < 3; e++) x += T[u * 3 + e] * (a[e * 4 + 3] - p[e]); o[u * 4 + 3] = x; }
+}
+// Which bones carry a tendon: those it runs close to. Across the tendon the shares are evened out, so that it never splits.
+static void shares(const Cl *c, Placed *P, const int *hs, const int *ps, const float *pw) {
+  int n = c->n; P->W = calloc((size_t)n * nseg, 4); float *V = malloc((size_t)n * nseg * 4);
+  for (int i = 0; i < n; i++) { float *w = P->W + (size_t)i * nseg; int s = hs[i] >= 0 ? hs[i] : c->aA[i]; if (s >= 0) w[s] = 1; else for (int k = 0; k < 4; k++) if (ps[i * 4 + k] >= 0) w[ps[i * 4 + k]] += pw[i * 4 + k]; }
+  // Down the forearm the tendons go over from the ulna to the radius, which carries the hand and them with it. Only one
+  // that lies in a groove of the ulna stays there.
+  for (int k = 0; k < npair; k++) {
+    const Long *g = LG + pairs[k][2]; int a = pairs[k][1], b = pairs[k][0];
+    for (int i = 0; i < n; i++) { float *w = P->W + (size_t)i * nseg, S = w[a] + w[b], d[3]; if (S <= 0 || c->aA[i] >= 0) continue; sub3(c->X[i], g->a, d); float f = c->groove == a ? 0 : clampf((dot3(d, g->u) / g->l - 0.25f) / 0.5f, 0, 1); f *= f * (3 - 2 * f); w[a] = S * (1 - f); w[b] = S * f; }
+  }
+  for (int r = 0; r < 30; r++) {
+    memcpy(V, P->W, (size_t)n * nseg * 4);
+    for (int i = 0; i < n; i++) if (c->tf[i] > 0.5f && c->aA[i] < 0) {
+      float a = 0.4f * c->wd[i], *w = P->W + (size_t)i * nseg; for (int s = 0; s < nseg; s++) w[s] = a * V[(size_t)i * nseg + s];
+      for (int k = c->st[i]; k < c->st[i + 1]; k++) { int j = c->adj[k]; if (c->tf[j] <= 0.5f) continue; float d[3]; sub3(c->X[j], c->X[i], d); norm3(d); float co = dot3(d, c->fib[i]), g = c->w[k] * fmaxf(0, 1 - 1.6f * co * co); if (g <= 0) continue; a += g; for (int s = 0; s < nseg; s++) w[s] += g * V[(size_t)j * nseg + s]; }
+      for (int s = 0; s < nseg; s++) w[s] /= a;
+    }
+  }
+  free(V);
+}
 // the nodes carried along by their bones: the course at a step
-static void carried(const Cl *c, Placed *P, const int *hs, const int *ps, const float *pw, int t) {
+static void carried(const Cl *c, Placed *P, int t) {
+  float pair[4][12]; for (int k = 0; k < npair; k++) memset(pair[k], 0, 48);
   for (int i = 0; i < c->n; i++) {
-    float o[3] = {0}, D[9] = {0}, y[3]; int s = hs[i] >= 0 ? hs[i] : c->aA[i];
-    if (s >= 0) { const float *m = seg(t, s); xf(m, c->X[i], P->cr[i]); for (int u = 0; u < 9; u++) P->cR[i * 9 + u] = m[u / 3 * 4 + u % 3]; continue; }
-    float sw = 0; for (int k = 0; k < 4; k++) { float w = pw[i * 4 + k]; int q = ps[i * 4 + k]; if (q < 0 || w < 1e-4f) continue; const float *m = seg(t, q); xf(m, c->X[i], y); sw += w; for (int e = 0; e < 3; e++) o[e] += w * y[e]; for (int u = 0; u < 9; u++) D[u] += w * m[u / 3 * 4 + u % 3]; }
-    for (int e = 0; e < 3; e++) P->cr[i][e] = o[e] / sw; float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; rotfit(D, R); memcpy(P->cR + i * 9, R, 36);
+    const float *W = P->W + (size_t)i * nseg; float o[3] = {0}, D[9] = {0}, y[3], sw = 0; int m1 = 0; const float *only = NULL;
+    for (int s = 0; s < nseg; s++) {
+      float w = W[s]; if (w < 1e-3f) continue; const float *m = seg(t, s);
+      for (int k = 0; k < npair; k++) if (s == pairs[k][0] || s == pairs[k][1]) { float a = W[pairs[k][0]], b = W[pairs[k][1]]; if (a < 1e-3f || b < 1e-3f) break; if (s == pairs[k][1]) { w = 0; break; } between(seg(t, pairs[k][0]), seg(t, pairs[k][1]), b / (a + b), pair[k]); m = pair[k]; w = a + b; }
+      if (w <= 0) continue;
+      xf(m, c->X[i], y); sw += w; m1++; only = m; for (int e = 0; e < 3; e++) o[e] += w * y[e]; for (int u = 0; u < 9; u++) D[u] += w * m[u / 3 * 4 + u % 3];
+    }
+    for (int e = 0; e < 3; e++) P->cr[i][e] = o[e] / sw;
+    if (m1 == 1) for (int u = 0; u < 9; u++) P->cR[i * 9 + u] = only[u / 3 * 4 + u % 3]; else { float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; rotfit(D, R); memcpy(P->cR + i * 9, R, 36); }
   }
 }
 static Placed place_init(const Cl *c, const int *hs, const int *ps, const float *pw, const float *bc) {
@@ -335,7 +376,7 @@ static Placed place_init(const Cl *c, const int *hs, const int *ps, const float 
   float *far = malloc(n * 4); for (int i = 0; i < n; i++) { far[i] = 1e9; float l = 0; if (c->tf[i] > 0.5f) for (int j = i, k = 0; j >= 0 && k < n; k++) { if (hs[j] >= 0) { far[i] = l; break; } if (up[j] < 0 || c->au[j] >= 0) break; l += dist3(c->X[j], c->X[up[j]]); j = up[j]; } }
   // and whatever lies beyond the last sheath, on the way to the insertion
   for (int r = 0, ch = 1; ch && r < n; r++) { ch = 0; for (int i = 0; i < n; i++) if (far[i] > 1e8f && c->tf[i] > 0.5f && dn[i] >= 0 && far[dn[i]] == 0) { far[i] = 0; ch = 1; } }
-  carried(c, &P, hs, ps, pw, 0);
+  shares(c, &P, hs, ps, pw); carried(c, &P, 0);
   for (int i = 0; i < n; i++) {
     P.of[i] = -1; if (c->aA[i] >= 0 || c->aC[i] >= 0 || far[i] > 60) continue;
     Strand *S = P.S + P.n; int a = 0, b = 0; float l = 0;
@@ -353,7 +394,7 @@ static Placed place_init(const Cl *c, const int *hs, const int *ps, const float 
   return P;
 }
 static void place(const Cl *c, Placed *P, const int *hs, const int *ps, const float *pw, const float *bc, int t, f3 *x, float *R) {
-  int n = c->n; carried(c, P, hs, ps, pw, t);
+  int n = c->n; (void)hs; (void)ps; (void)pw; carried(c, P, t);
   for (int i = 0; i < n; i++) if (P->on[i]) { Strand *S = P->S + P->of[i]; Curve *C = P->C + P->of[i]; curve(C, c, S, P->cr, P->cR, bc, t); int k = 0; while (k < C->n - 1 && C->q[k] < S->me - 1e-4f) k++; P->e[i] = C->s[k] - S->l0; } else P->e[i] = 0;
   // where tendons join, neighbours side by side glide together
   for (int r = 0; r < 10; r++) {
@@ -370,7 +411,7 @@ static void place(const Cl *c, Placed *P, const int *hs, const int *ps, const fl
     mulv(R + i * 9, S->o, h); for (int e = 0; e < 3; e++) x[i][e] = p[e] + h[e];
   }
 }
-static void place_free(Placed *P, int n) { for (int k = 0; k < P->n; k++) { free(P->S[k].id); free(P->S[k].f0); free(P->C[k].p); free(P->C[k].q); free(P->C[k].s); } (void)n; free(P->on); free(P->of); free(P->S); free(P->C); free(P->cR); free(P->cr); free(P->e); free(P->e1); }
+static void place_free(Placed *P, int n) { free(P->W); for (int k = 0; k < P->n; k++) { free(P->S[k].id); free(P->S[k].f0); free(P->C[k].p); free(P->C[k].q); free(P->C[k].s); } (void)n; free(P->on); free(P->of); free(P->S); free(P->C); free(P->cR); free(P->cr); free(P->e); free(P->e1); }
 
 // switches for finding out what causes a fault: RIG_OFF="contact sheath fascia update"
 static int off(const char *what) { const char *e = getenv("RIG_OFF"); return e && strstr(e, what); }
@@ -442,6 +483,10 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
   if (c->ride) { // at rest unless one of the bones beside it moves
     uint8_t near[MAXSEG] = {0}; for (int q = 0; q < nsdf && q < nseg; q++) { const Sdf *g = G + q; if (arm[q]) continue; for (int k = 0; k < g->np && !near[q]; k += 4) for (int i = 0; i < n; i += 3) if (dist3(g->p[k], c->X[i]) < 25) { near[q] = 1; break; } }
     for (int q = 0; q < nseg; q++) if (near[q]) { if (s0 < 0) s0 = q; for (int t = 0; t < nstep; t++) for (int e = 0; e < 8; e++) { float p[3] = {box[e & 1][0], box[e >> 1 & 1][1], box[e >> 2 & 1][2]}, a[3], b[3]; xf(seg(t, q), p, a); xfi(seg(t, s0), a, b); mv = fmaxf(mv, dist3(b, p)); } }
+  }
+  for (int k = 0; k < c->nover && s0 >= 0 && mv < 0.25f; k++) { // or one of the muscles it covers
+    const Cl *d = cs + c->over[k]; if (!d->xs) continue;
+    for (int t = 0; t < nstep; t += 2) for (int i = 0; i < d->n; i += 3) { float p[3]; xfi(seg(t, s0), d->xs[(size_t)t * d->n + i], p); if (dist3(p, d->X[i]) > 1) { mv = 1e3; t = nstep; break; } }
   }
   c->rigid = -1;
   if (s0 >= 0 && mv < 0.25f) {
@@ -701,6 +746,7 @@ static void solve_cluster(Cl *cs, int ci, Stat *sta) {
       hash_free(hs + a);
     }
   }
+  for (int i = 0; i < n; i++) fx[i] = c->aA[i] >= 0 || c->aC[i] >= 0;
   even(c, ps, pw4, fx, sta);
   free(x); free(xo); free(b); free(r); free(p); free(z); free(q); free(tg); free(R); free(F); free(RF); free(Pi); free(lam); free(tr); free(ls); free(ts); free(l2); free(s2); free(sh); free(XX); free(K); free(wl); free(wt); free(hs); free(hc); free(sd); free(hj); free(Pa.st); free(Pa.id); free(Pa.l0); free(Pa.lb); free(Pa.k); free(pw); free(pn); free(hold); free(fs); free(fs2); free(fm); free(fk); free(ps); free(pw4); free(hs0); free(cp); free(sp); free(sq); free(sf); free(bc); free(pl); free(hv); free(lc); free(fx); if (course) place_free(&Pl, n);
 }
@@ -756,6 +802,7 @@ int main(int argc, char **argv) {
   int nh; if (fscanf(j, "hull %d %d\n", &hullSdf, &nh) != 2) return 2; hullSeg = nh;
   if (fscanf(j, "long %d\n", &nlong) != 1) return 2;
   for (int i = 0; i < nlong; i++) { Long *g = LG + i; float b[3]; if (fscanf(j, "%d %d %f %f %f %f %f %f\n", &g->s, &g->limb, g->a, g->a + 1, g->a + 2, b, b + 1, b + 2) != 8) return 2; for (int k = 0; k < 3; k++) { g->a[k] *= 1000; g->u[k] = b[k] * 1000 - g->a[k]; } g->l = norm3(g->u); }
+  for (int i = 1; i < nlong && npair < 4; i++) if (dist3(LG[i].a, LG[i - 1].a) < 1) { pairs[npair][2] = i - 1; pairs[npair][0] = LG[i - 1].s; pairs[npair++][1] = LG[i].s; }
   int na; if (fscanf(j, "arm %d", &na) != 1) return 2; for (int i = 0; i < na; i++) { int q; if (fscanf(j, "%d", &q) != 1) return 2; arm[q] = 1; } if (fscanf(j, "\n") < 0) return 2;
   int nc; if (fscanf(j, "clusters %d\n", &nc) != 1) return 2;
   Cl *cs = calloc(nc, sizeof(Cl)); int *want = calloc(nc, 4);
@@ -766,6 +813,8 @@ int main(int argc, char **argv) {
     if (fscanf(j, "%79s %511s sheet %d tension %f tendon %f smooth %f fascia %f loose %f %f kink %f hull %d nohit %d ride %d limb %d touch %d pull %d", c->name, path, &c->sheet, &c->tension, &c->tstiff, &c->smooth, &c->fascia, &c->loose[0], &c->loose[1], &c->kink, &c->hull, &c->nohit, &c->ride, &c->limb, &c->touch, &c->npull) != 16) { fprintf(stderr, "bad job line %d\n", i); return 2; }
     for (int k = 0; k < c->npull; k++) if (fscanf(j, "%d", &c->pull[k]) != 1) return 2;
     if (fscanf(j, " skip %d", &c->nskip) != 1) return 2; for (int k = 0; k < c->nskip; k++) if (fscanf(j, "%d", &c->skip[k]) != 1) return 2;
+    if (fscanf(j, " over %d", &c->nover) != 1) return 2; for (int k = 0; k < c->nover; k++) if (fscanf(j, "%d", &c->over[k]) != 1) return 2;
+    if (fscanf(j, " groove %d", &c->groove) != 1) return 2;
     load_cluster(c, path); fibres(c); outward(c); want[i] = argc == 4; for (int a = 4; a < argc; a++) if (!strcmp(argv[a], c->name)) want[i] = 1;
   }
   fclose(j);

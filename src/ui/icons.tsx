@@ -101,6 +101,11 @@ export const IconCamera = (p: IP) => (
     <circle cx="12" cy="13.2" r="3.3" {...P} />
   </S>
 );
+export const IconShare = (p: IP) => (
+  <S {...p}>
+    <path d="M10 14.2 14.4 9.8M8.6 11.2 6.4 13.4a3 3 0 0 0 4.2 4.2l2.2-2.2M15.4 12.8l2.2-2.2a3 3 0 0 0-4.2-4.2l-2.2 2.2" {...P} />
+  </S>
+);
 export const IconFigure = (p: IP) => (
   <S {...p}>
     <circle cx="12" cy="4.6" r="2.1" {...P} />

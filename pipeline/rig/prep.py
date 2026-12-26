@@ -302,7 +302,7 @@ class Rig:
             names = [q["name"] for q in self.table]
             for q in self.table:
                 pull = [self.sid(p) for p in q["pull"]]
-                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} loose {q['loose'][0]} {q['loose'][1]} kink {q['kink']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} touch {q['touch']} pull {len(pull)} {' '.join(map(str, pull + ['skip', len(q['skip'])] + [names.index(k) if k[0] != '+' else -1 - names.index(k[1:]) for k in q['skip']]))}\n")
+                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} loose {q['loose'][0]} {q['loose'][1]} kink {q['kink']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} touch {q['touch']} pull {len(pull)} {' '.join(map(str, pull + ['skip', len(q['skip'])] + [names.index(k) if k[0] != '+' else -1 - names.index(k[1:]) for k in q['skip']] + ['over', len(q['over'])] + [names.index(k) for k in q['over']] + ['groove', self.sid(q['groove']) if q['groove'] else -1]))}\n")
 
 
 def chain(s, up):

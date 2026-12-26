@@ -60,7 +60,7 @@ export const TRACKS: Track[] = [
   { id: 'gi-el', ...through({ 'gird.el': -9 }, { 'gird.el': 27 }, 7) },
   { id: 'gi-pro', ...through({ 'gird.pro': -14 }, { 'gird.pro': 24 }, 7) },
   // elbow and forearm
-  { id: 'el-flex', way: line({}, { 'el.flex': 145 }), keys: 11 },
+  { id: 'el-flex', way: line({}, { 'el.flex': 140 }), keys: 11 },
   { id: 'ra-pro', from: [{ 'el.flex': 45 }], way: line({ 'el.flex': 90 }, { 'el.flex': 90, 'ra.pro': 150 }), keys: 9 },
   // wrist
   { id: 'wr-flex', ...through({ 'wr.flex': -65 }, { 'wr.flex': 75 }, 9) },
@@ -72,7 +72,7 @@ export const TRACKS: Track[] = [
   // thumb
   { id: 'th-flex', ...through({ 'th.flex': -20, 'th.mcp': -8, 'th.ip': -12 }, { 'th.flex': 32, 'th.mcp': 48, 'th.ip': 72 }, 9) },
   { id: 'th-abd', ...through({ 'th.abd': -6 }, { 'th.abd': 48 }, 7) },
-  { id: 'th-opp', way: [[0, {}], [0.45, { 'th.abd': 44, 'th.opp': 34, 'th.flex': 2 }], [1, { 'th.abd': 40, 'th.opp': 78, 'th.flex': 34, 'th.mcp': 26, 'th.ip': 22, 'f5.mcp': 52, 'f5.pip': 38, 'f5.dip': 18, 'fi.cup': 0.8 }]], keys: 10 },
+  { id: 'th-opp', way: [[0, {}], [0.42, { 'th.abd': 42, 'th.opp': 24, 'th.flex': 4, 'f5.mcp': 12, 'fi.cup': 0.3 }], [1, { 'th.abd': 50, 'th.opp': 62, 'th.flex': 46, 'th.mcp': 22, 'th.ip': 12, 'f5.mcp': 53, 'f5.pip': 40, 'f5.dip': 22, 'f5.abd': -4, 'fi.cup': 0.9 }]], keys: 10 },
   // hip
   { id: 'hp-flex', ...through({ 'hip.flex': -22 }, { 'hip.flex': 115, 'kn.flex': 100 }, 12) },
   { id: 'hp-abd', ...through({ 'hip.abd': -24, 'hip.flex': 14 }, { 'hip.abd': 45 }, 9) },
@@ -87,8 +87,8 @@ export const TRACKS: Track[] = [
   { id: 'to-flex', ...through({ 'to.mtp': -48, 'gt.mtp': -58 }, { 'to.mtp': 28, 'to.pip': 42, 'to.dip': 34, 'gt.mtp': 34, 'gt.ip': 48 }, 9) },
   // spine
   { id: 'sp-flex', trunk: true, ...through({ 'lum.flex': -24, 'tho.flex': -14, 'cer.flex': -30, 'sh.flex': -20 }, { 'lum.flex': 50, 'tho.flex': 28, 'cer.flex': 30, 'sh.flex': 74 }, 12) },
-  { id: 'sp-lat', trunk: true, twoSided: true, ...through({ 'lum.lat': -20, 'tho.lat': -20, 'cer.lat': -18 }, { 'lum.lat': 20, 'tho.lat': 20, 'cer.lat': 18 }, 9) },
-  { id: 'sp-rot', trunk: true, twoSided: true, ...through({ 'lum.rot': -6, 'tho.rot': -32 }, { 'lum.rot': 6, 'tho.rot': 32 }, 9) },
+  { id: 'sp-lat', trunk: true, twoSided: true, ...through({ 'lum.lat': -20, 'tho.lat': -20, 'cer.lat': -18 }, { 'lum.lat': 20, 'tho.lat': 20, 'cer.lat': 18, 'sh.abd': 14 }, 9) }, // the hand slides down the outer side of the thigh
+  { id: 'sp-rot', trunk: true, twoSided: true, ...through({ 'lum.rot': -6, 'tho.rot': -32, 'gird.pro': 10, 'gird.el': 4, 'gird.up': 8 }, { 'lum.rot': 6, 'tho.rot': 32 }, 9) },
   // neck
   { id: 'ne-flex', trunk: true, ...through({ 'cer.flex': -60, nod: -12 }, { 'cer.flex': 48, nod: 12 }, 11) },
   { id: 'ne-lat', trunk: true, twoSided: true, ...through({ 'cer.lat': -42 }, { 'cer.lat': 42 }, 9) },
