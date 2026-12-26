@@ -52,6 +52,15 @@ check(has('pa8', 'name:median-nerve') && has('pa8', 'roots:median-nerve') && has
 check(decks.get('pa8').every((q) => db.content.get(q.key)?.domain === 'vn'), 'every PA8 card has a written entry');
 check(questionIndex(db, false).size >= 2500, 'the index holds every card once');
 
+// the movement deck: the clip exists, the movement is accepted in three languages and never taken for its opposite
+const mv = new Map(decks.get('mv').map((q) => [q.id, q]));
+check([...mv.values()].every((q) => /^[a-z]+-[a-z-]+-r$/.test(q.clip) && q.label && q.key === `motion:${q.clip}`), 'every movement card names its clip and joint');
+const abd = mv.get('movement:shoulder-abduction');
+check(['Abductio', 'abduksi', 'abduction', 'abductio humeri'].every((a) => grade(a, abd.answers).ok) && ['adductio', 'aduksi', 'adduction'].every((a) => !grade(a, abd.answers).ok), 'abduction is not taken for adduction');
+check(grade('deltoideus', mv.get('mover:shoulder-abduction').answers).ok && grade('m. supraspinatus', mv.get('mover:shoulder-abduction').answers).ok && !grade('infraspinatus', mv.get('mover:shoulder-abduction').answers).ok, 'either prime mover of abduction counts');
+check(grade('masseter', mv.get('mover:jaw-closing').answers).ok, 'a muscle is accepted for its parts');
+check(!mv.has('movement:body-walking') && !mv.has('mover:body-squatting'), 'walking and squatting are not asked');
+
 // ---------------------------------------------------------------- multiple choice
 let withOptions = 0, typedOnly = 0;
 for (const d of DECKS) {

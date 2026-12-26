@@ -579,7 +579,6 @@ export class Engine {
     return this.regionBoxes.some((b) => b.containsPoint(o.center));
   }
 
-  /** Panels covering the left/right edge of the canvas (CSS px); framing centres on the free area. */
   /** Space the panels take on each side of the view, in CSS pixels. The specimen is centred in what is left. */
   setInsets(left: number, right: number, bottom = 0, top = 0) {
     const cur = this.insets;
@@ -824,8 +823,7 @@ export class Engine {
     for (const id of ids) {
       const o = this.objects.get(id);
       if (!o) continue;
-      const b = o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos));
-      box.union(b);
+      box.union(this.boxNow(o));
     }
     if (box.isEmpty()) return;
     this.frameBox(box, opts);
@@ -833,8 +831,13 @@ export class Engine {
 
   frameVisible(opts: { dir?: THREE.Vector3; instant?: boolean } = {}) {
     const box = new THREE.Box3();
-    for (const o of this.objects.values()) if (o.root.visible && o.layer !== 'attachments') box.union(o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos)));
+    for (const o of this.objects.values()) if (o.root.visible && o.layer !== 'attachments') box.union(this.boxNow(o));
     if (!box.isEmpty()) this.frameBox(box, opts);
+  }
+
+  /** Box around a structure where it is drawn at present: spread apart, or moved by a joint. */
+  private boxNow(o: SObj): THREE.Box3 {
+    return this.motion.boxNow(o) ?? o.box.clone().translate(this._v.copy(o.root.position).sub(o.basePos));
   }
 
   frameBox(box: THREE.Box3, opts: { dir?: THREE.Vector3; pad?: number; instant?: boolean } = {}) {
@@ -1076,7 +1079,8 @@ export class Engine {
         this.raycaster.far = Math.min(this.raycaster.far, dist - 0.004);
         if (this.raycaster.far > this.raycaster.near) {
           (this.raycaster as any).firstHitOnly = !this.clip;
-          const hits = this.raycaster.intersectObjects(this.getPickables(), false);
+          // bent muscles are not where their mesh is and are left out
+          const hits = this.raycaster.intersectObjects(this.motion.busy ? this.getPickables().filter((m) => !this.softMesh(m)) : this.getPickables(), false);
           out.occluded = hits.some((h) => this.keptByCut(h.point) && !this.isGhostMesh(h.object));
         }
       }

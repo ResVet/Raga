@@ -33,6 +33,8 @@ export interface Follower extends NodeSet {
 }
 
 export interface RigStatic {
+  /** names this set of nodes; the movements made for it carry the same stamp */
+  stamp: string;
   skeleton: SkeletonDef;
   /** segment ids of the right side and the midline, in the order the files refer to them */
   segs: string[];
@@ -49,6 +51,8 @@ export interface RigStatic {
 
 export interface TrackData {
   id: string;
+  /** stamp of the nodes it was made for */
+  rig: string;
   keys: number;
   /** the last position is the first one again */
   loop: boolean;
@@ -85,9 +89,9 @@ export class RigStore {
   private async read(): Promise<RigStatic> {
     const [skeleton, info, buf, fol, fbuf] = await Promise.all([
       this.get('skeleton.json').then((r) => r.json() as Promise<SkeletonDef>),
-      this.get('rig.json').then((r) => r.json() as Promise<{ segs: string[]; clusters: { id: string; m: string[]; n: number; l: number; half?: 1 }[] }>),
+      this.get('rig.json').then((r) => r.json() as Promise<{ stamp: string; segs: string[]; clusters: { id: string; m: string[]; n: number; l: number; half?: 1 }[] }>),
       this.get('rig.bin').then((r) => r.arrayBuffer()),
-      this.get('follow.json').then((r) => r.json() as Promise<{ k: number; groups: { n: number; l: number; m: [string, ...number[]][] }[] }>),
+      this.get('follow.json').then((r) => r.json() as Promise<{ rig: string; k: number; groups: { n: number; l: number; m: [string, ...number[]][] }[] }>),
       this.get('follow.bin').then((r) => r.arrayBuffer()),
     ]);
     const clusters: Cluster[] = [];
@@ -122,7 +126,8 @@ export class RigStore {
       o += g.n * fol.k;
       followers.push({ n: g.n, k: fol.k, pos, link, drv, w, members: new Map(g.m.map(([id, ...near]) => [id, near])) });
     }
-    return { skeleton, segs: info.segs, clusters, byKey, nodes: base, clusterOf, home, followers };
+    if (fol.rig !== info.stamp) throw new Error('follow.json belongs to another bake');
+    return { stamp: info.stamp, skeleton, segs: info.segs, clusters, byKey, nodes: base, clusterOf, home, followers };
   }
 
   track(id: string): Promise<TrackData> {
@@ -137,14 +142,17 @@ export class RigStore {
 
   private async readTrack(id: string): Promise<TrackData> {
     const [st, buf] = await Promise.all([this.load(), this.get(`${id}.bin`).then((r) => r.arrayBuffer()), MeshoptDecoder.ready]);
-    return decodeTrack(buf, st.clusters.map((c) => c.n));
+    const t = decodeTrack(buf, st.clusters.map((c) => c.n));
+    // a page that stayed open while the site was updated: a movement made for other nodes would tear the muscles
+    if (t.rig !== st.stamp) throw new Error(`${id} belongs to another bake; reload the page`);
+    return t;
   }
 }
 
 /** Unpacks one track file; `size` holds the node count of every cluster. */
 export function decodeTrack(buf: ArrayBuffer, size: number[]): TrackData {
   const len = new DataView(buf).getUint32(0, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))) as { id: string; keys: number; loop?: 1; moving: number[]; rigid: [number, number][]; n: number; enc: number };
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))) as { rig: string; id: string; keys: number; loop?: 1; moving: number[]; rigid: [number, number][]; n: number; enc: number };
   const ref = new Uint8Array(buf.slice(4 + len, 4 + len + head.n));
   const at = 4 + len + head.n + ((4 - ((len + head.n) % 4)) % 4);
   const out = new Uint8Array(head.n * head.keys * 24);
@@ -155,7 +163,7 @@ export function decodeTrack(buf: ArrayBuffer, size: number[]): TrackData {
     moving.set(c, b);
     b += size[c];
   }
-  return { id: head.id, keys: head.keys, loop: !!head.loop, moving, rigid: new Map(head.rigid), ref, data: new Int16Array(out.buffer) };
+  return { id: head.id, rig: head.rig, keys: head.keys, loop: !!head.loop, moving, rigid: new Map(head.rigid), ref, data: new Int16Array(out.buffer) };
 }
 
 const W = new Float64Array(4);

@@ -1,6 +1,6 @@
 // Writes every structure of a model pack as plain world-space arrays for the tools in this folder:
 //
-//   node geometry.mjs <out dir> [pack ...]      ->  <pack>.json (index) and <pack>.bin
+//   node geometry.mjs [pack ...]      ->  geo/<pack>.json (index) and geo/<pack>.bin
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +10,10 @@ import { MeshoptDecoder } from 'meshoptimizer';
 
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
-const [out = '/home/claude/work/rig/geo/', ...only] = process.argv.slice(2);
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const out = path.join(process.env.RAGA_RIG ?? path.join(root, '.cache/rig'), 'geo'), only = process.argv.slice(2);
 const packs = only.length ? only : ['skeleton', 'joints', 'muscles', 'attachments', 'vessels', 'nerves', 'lymphoid', 'skin', 'viscera'];
-const models = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../public/models');
+const models = path.join(root, 'public/models');
 fs.mkdirSync(out, { recursive: true });
 
 for (const pack of packs) {

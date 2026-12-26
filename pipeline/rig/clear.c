@@ -115,9 +115,28 @@ static void pose(S *a, const float *M) { // M: segment matrices of this position
   }
 }
 
+// the same muscle seen through its thickness: the nearest sample on its other face, -1 if there is none within 60 mm
+static int opposite(const S *a, const Hash *h, int i) {
+  const float *p = a->x[i], *n = a->n[i]; float lat = 1.15f * a->step + 0.6f;
+  for (float t = 0.5f * h->g; t < 60; t += h->g) {
+    int c[3], best = -1; float bv = 1e9; for (int k = 0; k < 3; k++) c[k] = (int)floorf((p[k] - t * n[k] - h->lo[k]) / h->g);
+    for (int z = c[2] - 1; z <= c[2] + 1; z++) for (int y = c[1] - 1; y <= c[1] + 1; y++) for (int x = c[0] - 1; x <= c[0] + 1; x++) {
+      if (x < 0 || y < 0 || z < 0 || x >= h->nx || y >= h->ny || z >= h->nz) continue;
+      for (int j = h->head[((size_t)z * h->ny + y) * h->nx + x]; j >= 0; j = h->next[j]) {
+        if (dot3(a->n[j], n) > -0.2f) continue; float d[3]; sub3(p, a->x[j], d); float al = dot3(d, n); if (al < 0.4f || al >= bv) continue;
+        if (dot3(d, d) - al * al < lat * lat) { bv = al; best = j; }
+      }
+    }
+    if (best >= 0) return best;
+  }
+  return -1;
+}
+
 // Which way is out? The body is filled (both halves, gaps between muscles closed) and the way to the nearest
 // point outside gives the direction to the skin. Only points that face it are kept: the inner sides of
-// muscles touch and overlap in the model at rest, and nobody sees them.
+// muscles touch and overlap in the model at rest, and nobody sees them. Near the edge of a broad muscle the
+// nearest way out may lead sideways. So each point is also compared with the opposite face of its muscle, the
+// deeper one of the two is the inner one, and where they do not differ much the surface around them decides.
 static void outward_only(void) {
   const float v = 4; int d[3]; float lo[3] = {1e9, 1e9, 1e9}, hi[3] = {-1e9, -1e9, -1e9};
   for (int i = 0; i < ng; i++) for (int j = 0; j < g[i].ns; j++) for (int k = 0; k < 3; k++) { float x = g[i].x[j][k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
@@ -131,14 +150,23 @@ static void outward_only(void) {
   D = edt3(e, d[0], d[1], d[2]); for (size_t q = 0; q < N; q++) D[q] = sqrtf(D[q]) * v; free(o); free(e); free(Q);
   float deep = 0; int all = 0, kept = 0;
   for (int i = 0; i < ng; i++) {
-    S *s = g + i; int m = 0;
+    S *s = g + i; int m = 0; if (!s->ns) continue; float *L = calloc(s->ns, 4);
+    if (!s->bone) {
+      Hash h; hbuild(&h, s->x, s->ns, fmaxf(3, 1.5f * s->step)); float *c = calloc(s->ns, 4); neighbours(s);
+      for (int j = 0; j < s->ns; j++) { int k = opposite(s, &h, j); float e = k < 0 ? 0 : D[VX(s->x[k], 1)] - D[VX(s->x[j], 1)]; if (fabsf(e) > 4) L[j] = c[j] = clampf(e / 8, -1, 1); }
+      // links both ways, weak where they lead round an edge
+      int *st = calloc(s->ns + 2, 4), *to = malloc(s->ns * 64 + 4); float *f = malloc(s->ns * 64 + 4);
+      for (int r = 0; r < 2; r++) { for (int j = 0; j < s->ns; j++) for (int e = 0; e < 8; e++) { int k = s->nb[j * 8 + e]; if (k < 0) continue; if (!r) { st[j + 2]++; st[k + 2]++; continue; } float w = powf(fmaxf(0, dot3(s->n[j], s->n[k])), 12); to[st[j + 1]] = k; f[st[j + 1]++] = w; to[st[k + 1]] = j; f[st[k + 1]++] = w; } if (!r) for (int j = 2; j < s->ns + 2; j++) st[j] += st[j - 1]; }
+      for (int r = 0; r < 150; r++) for (int j = 0; j < s->ns; j++) { float w = 0.06f * fabsf(c[j]) + 1e-5f, a = w * c[j]; for (int e = st[j]; e < st[j + 1]; e++) { w += f[e]; a += f[e] * L[to[e]]; } L[j] += 1.8f * (a / w - L[j]); }
+      hfree(&h); free(c); free(st); free(to); free(f); free(s->nb); s->nb = NULL;
+    }
     for (int j = 0; j < s->ns; j++) {
       float n[3]; size_t q = VX(s->x[j], 1); deep = fmaxf(deep, D[q]);
       n[0] = D[q - 3] - D[q + 3]; n[1] = D[q - 3 * X] - D[q + 3 * X]; n[2] = D[q - 3 * Y] - D[q + 3 * Y]; all++;
-      if (norm3(n) > 0 && dot3(n, s->n[j]) < 0.2f) continue;
+      if (L[j] < -0.1f || (norm3(n) > 0 && dot3(n, s->n[j]) < 0.2f)) continue;
       memmove(s->x[m], s->x[j], 12); memmove(s->n[m], s->n[j], 12); if (s->idx) { memmove(s->idx + m * 4, s->idx + j * 4, 16); memmove(s->w + m * 4, s->w + j * 4, 16); } m++; kept++;
     }
-    s->ns = m;
+    s->ns = m; free(L);
   }
   free(D); if (getenv("RIG_DEBUG")) printf("  %d of %d points face out, deepest %.0f mm\n", kept, all, deep);
 }

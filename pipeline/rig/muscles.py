@@ -13,6 +13,7 @@ An end is a list of:
   #cluster^f   another muscle, only the first share f of the length (`z`: measured from the back)
 `sling`: a place on the way where the muscle is tied to a bone (written like an end).
 `ride`: not solved, simply carried by the bones it lies on.
+`fine`: how much closer the points for the app lie in tendons than in flesh.
 `half`: an unpaired muscle of which only the right half is solved; the left half is its mirror image.
 `!joint:radius` leaves out everything within so many millimetres of a joint centre.
 """
@@ -21,9 +22,9 @@ TOUCH = 1  # keeps clear of the muscles underneath while it is worked out; the t
 LIMB = 0  # 1 arm, 2 leg: bellies are held beside the long bones of their own limb by its fascia
 
 
-def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None):
+def c(name, members, o, i, sheet=0, tension=0.035, tendon=30.0, smooth=0.35, hs=1.25, h=(3.6, 13.0), vox=1.1, pull="", hull=0, nohit=0, gap=1.8, half=0, fascia=0.25, ride=0, limb=None, sling="", touch=None, fine=1.0):
     C.append(dict(name=name, m=members.split(), o=o.split(), i=i.split(), sheet=sheet, tension=tension, tendon=tendon, smooth=smooth,
-                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch))
+                  hs=hs, h=h, vox=vox, pull=pull.split(), hull=hull, nohit=nohit, gap=gap, half=half, fascia=fascia, ride=ride, limb=LIMB if limb is None else limb, sling=sling.split(), touch=TOUCH if touch is None else touch, fine=fine))
 
 
 def own(name, extra="", **k):
@@ -74,7 +75,7 @@ c("trapezius", "ascending-part-of-trapezius-muscle descending-part-of-trapezius-
 TOUCH = 0
 W = "radius ulna carp1 carp2 mc4 mc5"
 FI = " ".join(f"{p}{n}" for n in range(2, 6) for p in ("pp", "mp", "dp"))
-HANDV = dict(vox=0.65, h=(3.0, 9.0))
+HANDV = dict(vox=0.65, h=(3.0, 9.0), fine=1.6)
 c("pronator-quadratus", "pronator-quadratus", "@pronator-quadratus-o", "@pronator-quadratus-e", sheet=1, hs=1.4, vox=0.8, h=(3, 8))
 own("supinator", vox=0.8, h=(3, 8), sheet=1)
 own("flexor-pollicis-longus", pull=W + " mc1 pp1 dp1", **HANDV)
@@ -82,7 +83,7 @@ c("flexor-digitorum-profundus", "flexor-digitorum-profundus", "ulna!el:18", "@fl
 c("flexor-digitorum-superficialis", "humero-ulnar-head-of-flexor-digitorum-superficialis radial-head-of-flexor-digitorum-superficialis",
   "@common-flexor-tendon-o @flexor-digitorum-superficialis-o", "@flexor-digitorum-superficialis-e*", pull=W + " " + FI, **HANDV)
 c("lumbrical-muscles-of-hand", "lumbrical-muscles-of-hand", "#flexor-digitorum-profundus^0.4", "pp2 pp3 pp4 pp5", vox=0.5, h=(2.6, 6))
-c("flexor-carpi-ulnaris", "humeral-head-of-flexor-carpi-ulnaris ulnar-head-of-flexor-carpi-ulnaris", "@common-flexor-tendon-o @ulnar-head-of-flexor-carpi-ulnaris-o", "@flexor-carpi-ulnaris-e", vox=0.8, h=(3.5, 10))
+c("flexor-carpi-ulnaris", "humeral-head-of-flexor-carpi-ulnaris ulnar-head-of-flexor-carpi-ulnaris", "@common-flexor-tendon-o @ulnar-head-of-flexor-carpi-ulnaris-o", "@flexor-carpi-ulnaris-e", pull=W, vox=0.8, h=(3.5, 10))
 c("flexor-carpi-radialis", "flexor-carpi-radialis", "@common-flexor-tendon-o", "carp2", pull=W, vox=0.8, h=(3.5, 10))
 c("palmaris-longus-muscle", "palmaris-longus-muscle", "@common-flexor-tendon-o", "carp2~15 mc4~15 mc5~15", pull=W, vox=0.8, h=(3.5, 10))
 c("pronator-teres", "superficial-head-of-pronator-teres deep-head-of-pronator-teres", "@pronator-teres-o ulna", "@pronator-teres-e", vox=0.8, h=(3.5, 10))
@@ -105,7 +106,7 @@ c("palmar-interossei-muscles", "palmar-interossei-muscles", "carp2 mc4 mc5", "pp
 c("adductor-pollicis", "oblique-head-of-adductor-pollicis transverse-head-of-adductor-pollicis", "carp2", "@adductor-pollicis-e*", **SM)
 c("opponens-pollicis-muscle", "opponens-pollicis-muscle", "carp2 carp1", "mc1", **SM)
 c("flexor-pollicis-brevis", "superficial-head-of-flexor-pollicis-brevis deep-head-of-flexor-pollicis-brevis", "carp2 carp1", "pp1~4.5", **SM)
-c("abductor-pollicis-brevis", "abductor-pollicis-brevis", "carp1 carp2", "pp1~4.5", **SM)
+c("abductor-pollicis-brevis", "abductor-pollicis-brevis", "carp1 carp2", "pp1~6.5", **SM)
 c("opponens-digiti-minimi-muscle-of-hand", "opponens-digiti-minimi-muscle-of-hand", "@opponens-digiti-minimi-muscle-of-hand-o", "mc5", **SM)
 own("flexor-digiti-minimi-of-hand", **SM)
 own("abductor-digiti-minimi-of-hand", **SM)
@@ -141,15 +142,15 @@ A = "tibia talus foot"
 TO = " ".join(f"{p}{n}" for n in range(2, 6) for p in ("tp", "tm", "td"))
 own("popliteus-muscle", vox=0.9)
 c("tibialis-posterior-muscle", "tibialis-posterior-muscle", "@tibialis-posterior-muscle-o", "foot", pull=A, vox=0.9)
-own("flexor-digitorum-longus", pull=A + " " + TO, vox=0.8, h=(3.2, 10))
-own("flexor-hallucis-longus", pull=A + " tp1 td1", vox=0.8, h=(3.2, 10))
+own("flexor-digitorum-longus", pull=A + " " + TO, vox=0.8, h=(3.2, 10), fine=1.4)
+own("flexor-hallucis-longus", pull=A + " tp1 td1", vox=0.8, h=(3.2, 10), fine=1.4)
 c("quadratus-plantae-muscle", "quadratus-plantae-muscle", "foot", "#flexor-digitorum-longus", vox=0.7, h=(3, 8))
 c("lumbrical-muscles-of-foot", "lumbrical-muscles-of-foot", "#flexor-digitorum-longus^0.4z", "tp2 tp3 tp4 tp5", vox=0.5, h=(2.6, 6))
 c("triceps-surae", "soleus-muscle lateral-head-of-gastrocnemius medial-head-of-gastrocnemius plantaris-muscle calcaneal-tendon",
   "@soleus-muscle-o* @lateral-head-of-gastrocnemius-o @medial-head-of-gastrocnemius-o @plantaris-muscle-o", "@triceps-surae-muscle-e", h=(4, 12))
 own("tibialis-anterior-muscle", pull=A, vox=0.9)
-c("extensor-hallucis-longus", "extensor-hallucis-longus", "@extensor-hallucis-longus-o", "@extensor-hallucis-longus-e td1~3", pull=A + " tp1 td1", vox=0.8, h=(3.2, 10))
-c("extensor-digitorum-longus", "extensor-digitorum-longus tendon-of-extensor-digitorum-longus", "@extensor-digitorum-longus-o*", "@extensor-digitorum-longus-e*", pull=A + " " + TO, vox=0.8, h=(3.2, 10))
+c("extensor-hallucis-longus", "extensor-hallucis-longus", "@extensor-hallucis-longus-o", "tp1~3", pull=A + " tp1 td1", vox=0.8, h=(3.2, 10), fine=1.4)
+c("extensor-digitorum-longus", "extensor-digitorum-longus tendon-of-extensor-digitorum-longus", "@extensor-digitorum-longus-o*", "@extensor-digitorum-longus-e*", pull=A + " " + TO, vox=0.8, h=(3.2, 10), fine=1.4)
 own("fibularis-tertius-muscle", pull=A, vox=0.8, h=(3.2, 10))
 own("fibularis-brevis-muscle", pull=A, vox=0.8, h=(3.2, 10))
 c("fibularis-longus-muscle", "fibularis-longus-muscle", "@fibularis-longus-muscle-o", "bone=medial-cuneiform-bone-r bone=first-metatarsal-bone-r", pull=A, vox=0.8, h=(3.2, 10))
@@ -158,13 +159,13 @@ c("fibularis-longus-muscle", "fibularis-longus-muscle", "@fibularis-longus-muscl
 c("dorsal-interossei-muscles-of-foot", "dorsal-interossei-muscles-of-foot", "foot", "tp2 tp3 tp4", **SM)
 c("plantar-interossei-muscles", "plantar-interossei-muscles", "foot", "tp3 tp4 tp5", **SM)
 c("flexor-hallucis-brevis", "medial-head-of-flexor-hallucis-brevis lateral-head-of-flexor-hallucis-brevis", "@lateral-head-of-flexor-hallucis-brevis-o* foot", "tp1", **SM)
-c("adductor-hallucis", "oblique-head-of-adductor-hallucis transverse-head-of-adductor-hallucis", "@oblique-head-of-adductor-hallucis-o* @transverse-head-of-adductor-hallucis-e*", "tp1~4.5", **SM)
+c("adductor-hallucis", "oblique-head-of-adductor-hallucis transverse-head-of-adductor-hallucis", "@oblique-head-of-adductor-hallucis-o* @transverse-head-of-adductor-hallucis-e*", "bone=sesamoid-bones-of-foot-r", **SM)
 c("flexor-digiti-minimi-of-foot", "flexor-digiti-minimi-of-foot", "foot", "tp5", **SM)
 c("abductor-hallucis", "abductor-hallucis", "@abductor-hallucis-o", "tp1", vox=0.7, h=(3, 9))
 c("abductor-digiti-minimi-of-foot", "abductor-digiti-minimi-of-foot", "foot", "tp5", vox=0.7, h=(3, 9))
 c("flexor-digitorum-brevis", "flexor-digitorum-brevis", "@flexor-digitorum-brevis-o", "tm2 tm3 tm4 tm5", vox=0.7, h=(3, 8), pull="foot " + TO)
 c("extensor-digitorum-brevis", "extensor-digitorum-brevis", "foot", "@extensor-digitorum-brevis-e*", vox=0.6, h=(3, 8), pull="foot " + TO)
-c("extensor-hallucis-brevis", "extensor-hallucis-brevis", "@extensor-hallucis-brevis-o", "tp1", vox=0.6, h=(3, 8), pull="foot tp1")
+c("extensor-hallucis-brevis", "extensor-hallucis-brevis", "@extensor-hallucis-brevis-o", "@extensor-hallucis-brevis-e tp1", vox=0.6, h=(3, 8), pull="foot tp1")
 
 # ------------------------------------------------------------------ larynx
 TOUCH = 0
@@ -177,8 +178,8 @@ c("posterior-crico-arytenoid-muscle", "posterior-crico-arytenoid-muscle", "crico
 c("transverse-arytenoid-muscle", "transverse-arytenoid-muscle", "midline=cricoid", "arytenoid~1.6", half=1, **LA)
 
 # ------------------------------------------------------------------ jaw
-c("lateral-pterygoid", "superior-head-of-lateral-pterygoid-muscle inferior-head-of-lateral-pterygoid-muscle", "@lateral-pterygoid-muscle-o* skull~1.6", "mandible~3.5", vox=0.6, h=(2.6, 7))
-c("medial-pterygoid-muscle", "medial-pterygoid-muscle", "@medial-pterygoid-muscle-o skull~1.6", "@medial-pterygoid-muscle-e", vox=0.6, h=(2.6, 7))
+c("lateral-pterygoid", "superior-head-of-lateral-pterygoid-muscle inferior-head-of-lateral-pterygoid-muscle", "skull~2.4", "mandible~3.5", vox=0.6, h=(2.6, 7))
+c("medial-pterygoid-muscle", "medial-pterygoid-muscle", "@medial-pterygoid-muscle-o* skull~1.6", "@medial-pterygoid-muscle-e", vox=0.6, h=(2.6, 7))
 c("temporalis-muscle", "temporalis-muscle", "@temporalis-muscle-o*", "@temporalis-muscle-e", vox=0.8, h=(4.5, 10), gap=2.1)
 c("bucinator", "bucinator", "skull", "mandible", vox=0.6, h=(3, 8), sheet=1)
 c("masseter", "deep-part-of-masseter superficial-part-of-masseter", "@masseter-o*", "@masseter-e", vox=0.7, h=(3, 8))

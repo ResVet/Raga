@@ -9,6 +9,7 @@
 // position, compressed with the meshoptimizer vertex codec.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { MeshoptEncoder } from 'meshoptimizer';
@@ -16,7 +17,7 @@ import { MeshoptEncoder } from 'meshoptimizer';
 await MeshoptEncoder.ready;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '../..');
-const work = process.env.RAGA_RIG ?? '/home/claude/work/rig/';
+const work = path.join(process.env.RAGA_RIG ?? path.join(root, '.cache/rig'), '/');
 const out = path.join(root, 'public/motion/');
 fs.mkdirSync(out, { recursive: true });
 const js = await build({ stdin: { contents: `export * from './skeleton'; export * from './tracks'; export { POS_Q, LIN_Q, MOV_Q } from './rigStore';`, resolveDir: path.join(root, 'src/engine'), loader: 'ts' }, bundle: true, format: 'esm', write: false, logLevel: 'error' });
@@ -71,9 +72,12 @@ const home = new Uint8Array(total);
   }
 }
 chunks.push(Buffer.from(home));
-fs.writeFileSync(out + 'rig.bin', Buffer.concat(chunks));
-fs.writeFileSync(out + 'rig.json', JSON.stringify({ v: 1, segs, clusters: clusters.map((c) => ({ id: c.name, m: c.m, n: c.K, l: c.nl, ...(c.half ? { half: 1 } : {}) })) }));
-console.log('clusters', clusters.length, 'nodes', total, (Buffer.concat(chunks).length / 1024).toFixed(0) + ' KB');
+const nodes = Buffer.concat(chunks);
+// every movement names the set of nodes it was made for, so that files of two different bakes are never mixed
+const stamp = createHash('sha1').update(nodes).update(segs.join()).digest('hex').slice(0, 10);
+fs.writeFileSync(out + 'rig.bin', nodes);
+fs.writeFileSync(out + 'rig.json', JSON.stringify({ v: 1, stamp, segs, clusters: clusters.map((c) => ({ id: c.name, m: c.m, n: c.K, l: c.nl, ...(c.half ? { half: 1 } : {}) })) }));
+console.log('clusters', clusters.length, 'nodes', total, (nodes.length / 1024).toFixed(0) + ' KB');
 
 // ------------------------------------------------------------------ tracks
 let sum = 0;
@@ -151,7 +155,7 @@ for (const t of TRACKS) {
   const flat = new Int16Array(rows.length * 12);
   rows.forEach((r, i) => flat.set(r, i * 12));
   const enc = rows.length ? MeshoptEncoder.encodeVertexBuffer(new Uint8Array(flat.buffer), rows.length, 24) : new Uint8Array(0);
-  const head = Buffer.from(JSON.stringify({ v: 1, id: t.id, keys: t.keys, ...(t.loop ? { loop: 1 } : {}), moving, rigid, n: rows.length / t.keys, enc: enc.length }));
+  const head = Buffer.from(JSON.stringify({ v: 1, rig: stamp, id: t.id, keys: t.keys, ...(t.loop ? { loop: 1 } : {}), moving, rigid, n: rows.length / t.keys, enc: enc.length }));
   const pad = Buffer.alloc((4 - ((head.length + refs.length) % 4)) % 4);
   const len = Buffer.alloc(4); len.writeUInt32LE(head.length);
   const file = Buffer.concat([len, head, Buffer.from(Uint8Array.from(refs)), pad, Buffer.from(enc)]);

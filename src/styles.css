@@ -191,6 +191,7 @@ a {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
+  padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -1597,7 +1598,12 @@ details.more p {
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
+}
+.motion-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .panel-head {
   flex: none;
@@ -2195,10 +2201,11 @@ details.more p {
   z-index: 14;
   left: max(var(--gutter), env(safe-area-inset-left));
   right: max(var(--gutter), env(safe-area-inset-right));
-  bottom: calc(12px + 64px + env(safe-area-inset-bottom) + 10px);
+  /* above the tray, and above the bar of a running movement */
+  bottom: calc(12px + var(--dock, 64px) + env(safe-area-inset-bottom) + 10px);
   --sheet-peek: 108px;
-  --sheet-half: 50dvh;
-  --sheet-full: calc(100dvh - var(--below-hdr) - 64px - 34px - env(safe-area-inset-bottom));
+  --sheet-full: calc(100dvh - var(--below-hdr) - var(--dock, 64px) - 34px - env(safe-area-inset-bottom));
+  --sheet-half: min(50dvh, var(--sheet-full));
   height: var(--sheet-peek);
   display: flex;
   flex-direction: column;
@@ -2248,15 +2255,16 @@ details.more p {
   overflow: visible;
   padding: 0 18px 12px;
 }
+.app[data-clip] {
+  --dock: 172px;
+}
 .sheet[data-h='peek'] .sheet-scroll,
+.sheet[data-h='peek'] .motion-scroll,
 .sheet[data-h='peek'] .tag-actions {
   display: none;
 }
 .sheet.tag-sheet {
   background: radial-gradient(120% 60% at 0% 0%, rgba(255, 93, 143, 0.12), transparent 58%), var(--glass-noise), var(--glass-fill), var(--glass-tint);
-}
-.sheet .motion-panel {
-  overflow: visible;
 }
 .sheet .motion-panel .panel-head {
   padding: 0 14px 8px 18px;
@@ -2296,12 +2304,12 @@ details.more p {
 .hint-line {
   position: absolute;
   z-index: 8;
-  left: 50%;
-  transform: translateX(-50%);
+  left: calc(var(--gutter) * 2 + var(--gauge-w));
+  right: var(--gutter);
   bottom: calc(var(--gutter) + var(--tray-h) + 14px + env(safe-area-inset-bottom));
-  width: max-content;
-  max-width: min(620px, calc(100% - 2 * var(--gauge-w) - 64px));
-  margin: 0;
+  width: fit-content;
+  max-width: 620px;
+  margin: 0 auto;
   padding: 7px 14px 8px;
   border-radius: var(--r-tag);
   font-size: 13px;

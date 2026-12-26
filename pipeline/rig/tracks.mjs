@@ -1,4 +1,4 @@
-// Bone matrices along every track for solve.c:  node tracks.mjs <out dir> [track ...]
+// Bone matrices along every track for solve.c:  node tracks.mjs [track ...]
 //
 // The solver walks from the anatomical position to the start of the track and then along it. A track that
 // passes through the anatomical position is walked outwards from there in both directions instead, so that
@@ -13,9 +13,9 @@ const src = path.join(here, '../../src/engine');
 const out = await build({ stdin: { contents: `export * from './skeleton'; export * from './tracks';`, resolveDir: src, loader: 'ts' }, bundle: true, format: 'esm', write: false, logLevel: 'error' });
 const mod = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 const { Skeleton, TRACKS, poseAt } = mod;
-const [dir, ...only] = process.argv.slice(2);
+const work = path.join(process.env.RAGA_RIG ?? path.join(here, '../../.cache/rig'), '/'), dir = work + 'tracks', only = process.argv.slice(2);
 fs.mkdirSync(dir, { recursive: true });
-const skel = new Skeleton(JSON.parse(fs.readFileSync(process.env.RAGA_SKEL ?? '/home/claude/work/rig/skeleton.draft.json', 'utf8')));
+const skel = new Skeleton(JSON.parse(fs.readFileSync(work + 'skeleton.draft.json', 'utf8')));
 const ids = skel.ids.filter((i) => !i.endsWith('-l'));
 const MAX = 5; // degrees per step
 

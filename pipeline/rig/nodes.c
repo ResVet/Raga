@@ -196,11 +196,11 @@ int main(int argc, char **argv) {
   for (int s = 0; s < ns; s++) { for (int k = deg[s]; k < deg[s + 1]; k++) hl[s] += al[k]; hl[s] /= fmaxf(1, deg[s + 1] - deg[s]); }
   float *sd = malloc(ns * 4); int *so = malloc(ns * 4), *sk = malloc(ns * 4); int K = 0;
   for (int s = 0; s < ns; s++) { sd[s] = 1e9; so[s] = -1; }
-  float gap = argc > 3 ? atof(argv[3]) : 1.8f;
+  float gap = argc > 3 ? atof(argv[3]) : 1.8f, fine = argc > 4 ? atof(argv[4]) : 1; // tendons that bend round small joints need more of them
   // begin at the ends (fixed nodes) so that the attachments are represented exactly
   for (int pick = 0;;) {
     H.n = 0; sd[pick] = 0; so[pick] = K; sk[K] = pick; hpush(&H, 0, pick, K); K++;
-    while (H.n) { HItem t = hpop(&H); if (t.d > sd[t.v]) continue; for (int k = deg[t.v]; k < deg[t.v + 1]; k++) { int b = adj[k]; float e = t.d + al[k] / (0.5f * (hl[t.v] + hl[b]) + 1e-9f); if (e < sd[b] - 1e-6f) { sd[b] = e; so[b] = t.o; hpush(&H, e, b, t.o); } } }
+    while (H.n) { HItem t = hpop(&H); if (t.d > sd[t.v]) continue; for (int k = deg[t.v]; k < deg[t.v + 1]; k++) { int b = adj[k]; float e = t.d + (tf[t.v] > 0.5f && tf[b] > 0.5f ? fine : 1) * al[k] / (0.5f * (hl[t.v] + hl[b]) + 1e-9f); if (e < sd[b] - 1e-6f) { sd[b] = e; so[b] = t.o; hpush(&H, e, b, t.o); } } }
     float m = 0; for (int s = 0; s < ns; s++) if (sd[s] > m) { m = sd[s]; pick = s; }
     if (m < gap || K >= ns) break;
   }

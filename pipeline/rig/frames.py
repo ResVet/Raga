@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Joint centres and axes of the whole skeleton, worked out from the bone meshes.
 
-Reads the raw geometry written by dump.mjs and public/data/landmarks.json, and writes
+Reads the raw geometry written by geometry.mjs and public/data/landmarks.json, and writes
 public/motion/skeleton.json: the segment tree that src/engine/skeleton.ts turns into bone matrices.
 Only the right side and the midline are written; the left side is the mirror image.
 
@@ -17,9 +17,8 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(HERE, "..", "..")
-GEO = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else os.environ.get("RAGA_GEO", "/home/claude/work/rig/geo/")
-if not GEO.endswith("/"):
-    GEO += "/"
+WORK = os.path.join(os.environ.get("RAGA_RIG", os.path.join(REPO, ".cache/rig")), "")
+GEO = WORK + "geo/"
 
 X, Y, Z = np.eye(3)
 
@@ -440,6 +439,8 @@ stA, stB = lm("lateral-process-of-calcaneal-tuberosity"), lm("neck-of-talus")
 aSt = unit(stB - stA)
 st = (stA + stB) / 2
 J["hip"], J["kn"], J["eKn"], J["an"], J["eAn"], J["st"], J["aSt"] = hip, kn, eKn, an, eAn, st, aSt
+# the pelvis tilts forward over the hip joints (squatting); the legs then make up for it in the hips
+S[0]["e"].append(rot(np.array([0, hip[1], hip[2]]), X, ("pel.tilt", 1)))
 seg("femur-r", "pelvis", ["femur-r"], [
     rot(hip, X, ("hip.flex", -1)), rot(hip, Z, ("hip.abd", -1)), rot(hip, unit(kn - hip), ("hip.rot", -1)),
 ])
@@ -486,8 +487,8 @@ if __name__ == "__main__":
     have = {b for s in S for b in s["b"]}
     miss = sorted(i for i in all_ids if not i.endswith("-l") and i not in have and i not in CC)
     print("segments", len(S), "bones without a segment:", miss)
-    json.dump({"segs": S, "cart": CC, "tables": T}, open("/home/claude/work/rig/skeleton.draft.json", "w"))
-    json.dump({k: [float(x) for x in np.asarray(v, float)] for k, v in J.items() if isinstance(v, np.ndarray) and v.shape == (3,)}, open("/home/claude/work/rig/joints.json", "w"))
+    json.dump({"segs": S, "cart": CC, "tables": T}, open(WORK + "skeleton.draft.json", "w"))
+    json.dump({k: [float(x) for x in np.asarray(v, float)] for k, v in J.items() if isinstance(v, np.ndarray) and v.shape == (3,)}, open(WORK + "joints.json", "w"))
     for k, v in J.items():
         f = lambda q: np.round(np.asarray(q, float) * (1000 if np.abs(np.asarray(q, float)).max() < 2.2 else 1), 0).astype(int).tolist()
         if k.startswith(("rib", "f", "toe", "thumb")):

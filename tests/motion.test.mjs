@@ -67,6 +67,7 @@ for (const t of TRACKS) {
   if (!fs.existsSync(`${dir}${t.id}.bin`)) { check(false, `${t.id} is baked`); continue; }
   const d = decodeTrack(bin(`${t.id}.bin`), clusters.map((c) => c.n));
   tracks.set(t.id, d);
+  if (d.rig !== info.stamp) { check(false, `${t.id} belongs to the same bake as the nodes`); continue; }
   if (d.keys !== t.keys) check(false, `${t.id} has the right number of positions`);
   const steps = (t.keys - 1) * 2;
   for (let q = 0; q <= steps; q++) {
@@ -94,6 +95,7 @@ check(kink.length === 0, 'no muscle is torn apart in any movement', `${kink.leng
 
 // ------------------------------------------------------------------ carried structures
 const fol = json(dir + 'follow.json'), fb = bin('follow.bin');
+check(fol.rig === info.stamp, 'the carried structures belong to the same bake');
 let bad = [], seen = new Set(), o = 0;
 for (const g of fol.groups) {
   const drv = new Uint16Array(fb.slice(o + g.n * 6 + g.l * 4, o + g.n * 6 + g.l * 4 + g.n * fol.k * 2)), w = new Uint8Array(fb.slice(o + g.n * 6 + g.l * 4 + g.n * fol.k * 2, o + g.n * 6 + g.l * 4 + g.n * fol.k * 3));

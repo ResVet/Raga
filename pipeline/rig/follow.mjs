@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const work = process.env.RAGA_RIG ?? '/home/claude/work/rig/';
+const work = path.join(process.env.RAGA_RIG ?? path.join(root, '.cache/rig'), '/');
 const out = path.join(root, 'public/motion/');
 const POS_Q = 16000, KD = 6;
 
@@ -101,7 +101,8 @@ for (const g of list) {
   head.push({ n: K, l: nl, m });
   nodes += K;
 }
-fs.writeFileSync(out + 'follow.json', JSON.stringify({ v: 1, k: KD, groups: head }));
+const rig = JSON.parse(fs.readFileSync(out + 'rig.json', 'utf8')).stamp; // follow.mjs runs after pack.mjs
+fs.writeFileSync(out + 'follow.json', JSON.stringify({ v: 1, rig, k: KD, groups: head }));
 fs.writeFileSync(out + 'follow.bin', Buffer.concat(chunks));
 console.log('nodes', nodes, 'structures', list.reduce((n, g) => n + g.m.length, 0), (fs.statSync(out + 'follow.bin').size / 1024).toFixed(0) + ' KB', (fs.statSync(out + 'follow.json').size / 1024).toFixed(0) + ' KB');
 for (const [k, g] of groups) if (g.kind.one) console.log('  ', k, head[list.indexOf(g)].n);

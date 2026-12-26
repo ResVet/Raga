@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const work = process.env.RAGA_RIG ?? '/home/claude/work/rig/';
+const work = path.join(process.env.RAGA_RIG ?? path.join(here, '../../.cache/rig'), '/');
 const js = await build({ stdin: { contents: `export * from './soft';`, resolveDir: path.join(here, '../../src/engine'), loader: 'ts' }, bundle: true, format: 'esm', write: false, logLevel: 'error' });
 const { bindVertices } = await import('data:text/javascript;base64,' + Buffer.from(js.outputFiles[0].text).toString('base64'));
 

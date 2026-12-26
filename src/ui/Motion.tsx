@@ -139,41 +139,43 @@ export function MotionPanel(p: {
           ))}
         </div>
       </header>
-      <div className="motion-desk">
-        <JointFigure joint={p.joint} side={p.side} onJoint={p.onJoint} />
-        <div className="motion-moves">
-          <label className="joint-pick">
-            <span className="latin">{n.la}</span>
-            <small>{n[lang]}</small>
-            <select value={p.joint} aria-label={t.chooseJoint} onChange={(e) => p.onJoint(e.target.value as JointId)}>
-              {JOINT_GROUPS.map((g) => (
-                <optgroup key={g.id} label={lang === 'id' ? g.idn : g.en}>
-                  {g.joints.map((j) => (
-                    <option key={j} value={j}>{JOINT_NAMES[j][lang]}</option>
-                  ))}
-                </optgroup>
+      <div className="motion-scroll">
+        <div className="motion-desk">
+          <JointFigure joint={p.joint} side={p.side} onJoint={p.onJoint} />
+          <div className="motion-moves">
+            <label className="joint-pick">
+              <span className="latin">{n.la}</span>
+              <small>{n[lang]}</small>
+              <select value={p.joint} aria-label={t.chooseJoint} onChange={(e) => p.onJoint(e.target.value as JointId)}>
+                {JOINT_GROUPS.map((g) => (
+                  <optgroup key={g.id} label={lang === 'id' ? g.idn : g.en}>
+                    {g.joints.map((j) => (
+                      <option key={j} value={j}>{JOINT_NAMES[j][lang]}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <ul>
+              {list.map((c) => (
+                <li key={c.id}>
+                  <button className="move" aria-pressed={p.current?.id === c.id} aria-busy={p.loadingId === c.id} onClick={() => p.onPlay(c)}>
+                    <Fan def={c.def} flip={p.side === 'l'} />
+                    <span className="move-name">
+                      <span className="latin">{c.def.name.la}</span>
+                      <small>
+                        {c.def.name[lang]}
+                        <span className="num">{rangeText(c.def, t.rangeFromTo)}</span>
+                      </small>
+                    </span>
+                  </button>
+                </li>
               ))}
-            </select>
-          </label>
-          <ul>
-            {list.map((c) => (
-              <li key={c.id}>
-                <button className="move" aria-pressed={p.current?.id === c.id} aria-busy={p.loadingId === c.id} onClick={() => p.onPlay(c)}>
-                  <Fan def={c.def} flip={p.side === 'l'} />
-                  <span className="move-name">
-                    <span className="latin">{c.def.name.la}</span>
-                    <small>
-                      {c.def.name[lang]}
-                      <span className="num">{rangeText(c.def, t.rangeFromTo)}</span>
-                    </small>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+            </ul>
+          </div>
         </div>
+        {p.current && (p.current.def.work && p.player ? <Timeline clip={p.current} side={p.side} player={p.player} onMuscle={p.onMuscle} /> : <Roles clip={p.current} onMuscle={p.onMuscle} />)}
       </div>
-      {p.current && (p.current.def.work && p.player ? <Timeline clip={p.current} side={p.side} player={p.player} onMuscle={p.onMuscle} /> : <Roles clip={p.current} onMuscle={p.onMuscle} />)}
     </div>
   );
 }
@@ -325,10 +327,24 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
   }, [player]);
 
   const toggle = () => {
-    if (playing) player.pause();
+    const on = player.state().playing;
+    if (on) player.pause();
     else player.resume();
-    setPlaying(!playing);
+    setPlaying(!on);
   };
+  // the space bar plays and pauses, unless it belongs to the control that has the focus
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== ' ' || e.defaultPrevented || e.repeat || (e.target as HTMLElement)?.closest?.('button, a, input, select, textarea, summary, [role="radio"], [role="dialog"]')) return;
+      e.preventDefault();
+      const on = player.state().playing;
+      if (on) player.pause();
+      else player.resume();
+      setPlaying(!on);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [player]);
   const pace = (x: number) => {
     setSpeed(x);
     player.setSpeed(x);

@@ -5,7 +5,7 @@ import type { Bi, Definition, LandmarkRec } from '../data/types';
 import { slug } from '../data/text';
 import { cleanLatin } from '../data/db';
 import { Sheet, type SheetH } from './Sheet';
-import type { MotionClip } from '../engine/motion';
+import type { Hold, MotionClip } from '../engine/motion';
 import { IconAttach, IconClose, IconEyeOff, IconFocus, IconIsolate, IconPin, IconPlay } from './icons';
 import { prefersReducedMotion } from './hooks';
 import { LandmarkGroups } from './Landmarks';
@@ -16,6 +16,8 @@ export interface Anchor {
   local: THREE.Vector3;
   /** true for a picked surface point (worth an occlusion test), false for an object centre */
   surface: boolean;
+  /** the same point tied to the surface, for structures that bend */
+  hold: Hold | null;
 }
 
 interface Props {
@@ -101,7 +103,7 @@ export function SpecimenTag(p: Props) {
       if (anchor) {
         const o = engine.objects.get(anchor.id);
         if (o && o.root.visible) {
-          const wp = o.root.localToWorld(anchor.local.clone());
+          const wp = anchor.hold && engine.motion.isSoft(o) ? engine.motion.held(anchor.hold) : o.root.localToWorld(anchor.local.clone());
           const now = performance.now();
           const test = anchor.surface && now - lastOcc > 140;
           const pr = engine.project(wp, test);

@@ -8,7 +8,8 @@ import type { Bi } from '../data/types';
 import { fmt } from '../i18n';
 import { IconCheck, IconCross } from './icons';
 import { promptFor, showsName } from './quizText';
-import { clearMarks, revealAnswer, stageQuestion } from './quizStage';
+import { clearMarks, revealAnswer, stageMovement, stageQuestion } from './quizStage';
+import { MOVEMENTS } from '../engine/motionTable';
 
 export interface Answer {
   q: Question;
@@ -93,16 +94,16 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     let gone = false;
     clearMarks(engine);
     setLoad('loading');
-    ensurePacks(q.packs).then(
-      () => {
+    ensurePacks(q.packs)
+      .then(async () => {
         if (gone) return;
         stageQuestion(engine, q);
-        setLoad('ready');
-      },
-      () => {
+        if (q.clip) await stageMovement(engine, db, q, () => !gone);
+        if (!gone) setLoad('ready');
+      })
+      .catch(() => {
         if (!gone) setLoad('failed');
-      },
-    );
+      });
     return () => {
       gone = true;
     };
@@ -114,6 +115,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
     () => () => {
       if (advance.current !== null) window.clearTimeout(advance.current);
       engine.setPin(null);
+      engine.motion.stop(true);
     },
     [engine],
   );
@@ -312,7 +314,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
   useEffect(() => {
     if (!verdict || exam) return;
     measure();
-    revealAnswer(engine, q, verdict.ok, picked);
+    revealAnswer(engine, db, q, verdict.ok, picked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verdict]);
 
@@ -471,6 +473,7 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
             {q.type === 'joint' ? <Fact label={t.joint} v={[f.class, f.subtype, f.axes].filter(Boolean).join(', ')} /> : null}
           </dl>
         )}
+        {q.clip && <MoverFacts clip={q.clip} />}
         {isCase && q.case && (
           <p className="desc">
             <b>{t.explanation}.</b> {q.case.explain[lang] ?? q.case.explain.en}
@@ -570,6 +573,24 @@ export function Station({ q, idx, total, exam, choice, seed, marks, onDone, onQu
       </section>
       {bottom}
     </div>
+  );
+}
+
+/** Who makes a movement and who gives way, once the answer is in. */
+function MoverFacts({ clip }: { clip: string }) {
+  const { db, t } = useApp();
+  const def = MOVEMENTS.find((m) => `${m.joint}-${m.movement}-r` === clip);
+  if (!def) return null;
+  const names = (keys: string[]) => [...new Set(keys.map((raw) => {
+    const s = db.byKey.get(raw.replace(/^~/, ''))?.[0];
+    return s ? db.clickedName(s) : raw;
+  }))].join(', ');
+  return (
+    <dl className="facts">
+      <Fact label={t.rolePrime} v={names(def.prime)} />
+      <Fact label={t.roleAssist} v={names(def.assist)} />
+      <Fact label={t.roleAnta} v={names(def.anta)} />
+    </dl>
   );
 }
 

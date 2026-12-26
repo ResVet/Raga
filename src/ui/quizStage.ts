@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import type { Engine, Tint } from '../engine/Engine';
 import { LAYERS, type LayerId } from '../engine/layers';
+import { jointClips, type MotionClip } from '../engine/motion';
+import type { DB } from '../data/db';
 import type { Question } from '../quiz/decks';
 import { idsInRegion } from './regions';
 
@@ -9,6 +11,7 @@ const FRONT = new THREE.Vector3(0, 0.12, 1);
 
 /** Clear the specimen so the slides lie on the bare micrograph. */
 export function clearStage(engine: Engine) {
+  engine.motion.stop(true);
   engine.batch(() => {
     for (const l of LAYERS) engine.setLayer(l.id, false);
     engine.setLayer('attachments', false);
@@ -24,6 +27,7 @@ export function clearStage(engine: Engine) {
 
 /** Take the marks of the last station off the model while the next one loads, so its answer does not linger. */
 export function clearMarks(engine: Engine) {
+  engine.motion.stop(true);
   engine.setTint(new Map());
   engine.setXray(false, null);
   engine.setPin(null);
@@ -102,6 +106,34 @@ function clearestSide(engine: Engine, ids: string[], dir: THREE.Vector3, solid?:
   return best;
 }
 
+const clipOf = (db: DB, q: Question): MotionClip | undefined => jointClips(db, 'r').find((c) => c.id === q.clip);
+
+/**
+ * Set up a station that asks about a movement: it plays round and round, and nothing marks the muscles that
+ * make it. The bones show the movement best; for the question about the muscles these are there as well.
+ */
+export async function stageMovement(engine: Engine, db: DB, q: Question, alive: () => boolean) {
+  const clip = clipOf(db, q);
+  if (!clip) return;
+  await engine.motion.prepare(clip);
+  if (!alive()) return;
+  engine.setIsolate(movementIds(engine, clip, q, q.type === 'mover'));
+  engine.motion.play(clip, { loop: true, speed: 1, quiet: true });
+  const v = engine.motion.view(clip);
+  if (v) engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+}
+
+/** The bones of the body part, with all its muscles or only those that take part. */
+function movementIds(engine: Engine, clip: MotionClip, q: Question, all: boolean): Set<string> {
+  const part = q.region ? idsInRegion(engine, q.region) : [...engine.objects.keys()];
+  const work = new Set([...clip.muscles, ...clip.assist, ...clip.stretch]);
+  // the bones are never cut off at the edge of the region: a hand is not shown without its arm
+  const ids = [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id);
+  if (all) ids.push(...part.filter((id) => engine.objects.get(id)?.layer === 'muscles'));
+  else if (q.type === 'mover') ids.push(...work);
+  return new Set(ids);
+}
+
 /** Set up the model for a station. Call once the packs of the question are loaded. */
 export function stageQuestion(engine: Engine, q: Question) {
   const hidden = hidesTarget(q);
@@ -127,8 +159,14 @@ export function stageQuestion(engine: Engine, q: Question) {
   }
   engine.setIsolate(iso);
   const tints = new Map<string, Tint>();
-  if (!hidden && q.type !== 'landmark') q.ids.forEach((id) => tints.set(id, 'target'));
+  if (!hidden && q.type !== 'landmark' && !q.clip) q.ids.forEach((id) => tints.set(id, 'target'));
   engine.setTint(tints);
+  if (q.clip) {
+    // stageMovement does the rest
+    engine.setXray(false, null);
+    engine.setPin(null);
+    return;
+  }
   if (q.ghost && !hidden) {
     const focus = new Set(q.ids);
     for (const o of engine.objects.values()) if (o.layer === 'skeleton') focus.add(o.rec.id);
@@ -214,8 +252,16 @@ function sideOf(engine: Engine, q: Question, place: THREE.Box3): THREE.Vector3 {
   return d.lengthSq() > 1e-5 ? d.normalize().multiplyScalar(0.8).add(new THREE.Vector3(0, 0.1, 0.35)).normalize() : FRONT.clone();
 }
 
-export function revealAnswer(engine: Engine, q: Question, ok: boolean, pickedId: string | null) {
+export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, pickedId: string | null) {
   const tints = new Map<string, Tint>();
+  if (q.clip) {
+    // the muscles light up in the colours of their roles, and those that have no part in it make way
+    const clip = clipOf(db, q);
+    if (!clip) return;
+    engine.setIsolate(movementIds(engine, clip, { ...q, type: 'mover' }, false));
+    engine.motion.setQuiet(false);
+    return;
+  }
   if (q.type === 'case') {
     const ids = (q.reveal ?? []).filter((id) => engine.objects.has(id));
     if (!ids.length) return;

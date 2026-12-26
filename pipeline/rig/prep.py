@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(HERE, "..", "..")
-WORK = os.environ.get("RAGA_RIG", "/home/claude/work/rig/")
+WORK = os.path.join(os.environ.get("RAGA_RIG", os.path.join(REPO, ".cache/rig")), "")
 GEO, OUT, BIN = WORK + "geo/", WORK + "nodes/", WORK + "build/"
 os.makedirs(OUT, exist_ok=True)
 sys.path.insert(0, HERE)
@@ -257,7 +257,7 @@ class Rig:
             h.write(struct.pack("<2i", len(P), len(I)))
             h.write(P.astype("<f4").tobytes()); h.write(I.astype("<u4").tobytes()); h.write(T.tobytes())
             h.write(struct.pack("<i", len(A))); h.write(A.tobytes())
-        r = subprocess.run([BIN + "nodes", f, f"{OUT}{q['name']}.nod", str(q["gap"])], capture_output=True, text=True)
+        r = subprocess.run([BIN + "nodes", f, f"{OUT}{q['name']}.nod", str(q["gap"]), str(q["fine"])], capture_output=True, text=True)
         if r.returncode == 0:
             os.remove(f)
         return q["name"], r.stdout.strip() + r.stderr.strip()

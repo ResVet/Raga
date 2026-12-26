@@ -201,6 +201,15 @@ export interface MotionHost {
   onPose(): void;
 }
 
+/** A vertex that a label hangs on. */
+export interface Hold {
+  o: SObj;
+  mesh: THREE.Mesh;
+  i: number;
+  /** its place in the space of the structure */
+  local: THREE.Vector3;
+}
+
 /** One soft structure that bends. */
 interface Soft {
   o: SObj;
@@ -256,6 +265,8 @@ export class Motion {
   private last = 0;
   private dirty = false;
   private fire = 0;
+  private quiet = false;
+  private glow = 1; // 0 while the muscles at work are not marked
 
   private M = new Map<string, Mat>();
   private rigid: { o: SObj; seg: string }[] = [];
@@ -291,9 +302,11 @@ export class Motion {
     await Promise.all(list.filter((s) => first.has(s.o.rec.id) || s.o.root.visible).map((s) => this.bind(s)));
   }
 
-  play(clip: MotionClip, opts: { loop?: boolean; speed?: number } = {}) {
+  play(clip: MotionClip, opts: { loop?: boolean; speed?: number; quiet?: boolean } = {}) {
     if (opts.loop !== undefined) this.loopOn = opts.loop;
     if (opts.speed !== undefined) this.speed = Math.max(0.05, opts.speed);
+    this.quiet = !!opts.quiet;
+    this.glow = this.quiet ? 0 : 1;
     const token = ++this.token;
     void this.prepare(clip).then(async () => {
       if (token !== this.token) return;
@@ -313,9 +326,19 @@ export class Motion {
     this.host.invalidate();
   }
 
-  stop() {
+  /** Eases back to the anatomical position, or goes there at once. */
+  stop(atOnce = false) {
     this.token++;
     if (!this.clip && this.phase === 'idle') return;
+    if (atOnce) {
+      this.clearLooks();
+      this.clip = null;
+      this.floor = null;
+      this.playing = false;
+      this.finish();
+      this.host.invalidate();
+      return;
+    }
     this.switchTo(null, null, null);
     this.playing = false;
     this.phase = 'stop';
@@ -341,6 +364,13 @@ export class Motion {
 
   setLoop(on: boolean) {
     this.loopOn = on;
+  }
+
+  /** Plays without marking the muscles at work (the quiz asks for them), or lets them light up. */
+  setQuiet(on: boolean) {
+    this.quiet = on;
+    this.dirty = true;
+    this.host.invalidate();
   }
 
   state(): MotionState {
@@ -406,6 +436,7 @@ export class Motion {
     const L: Partial<Record<JointId, RegExp>> = {
       scapula: /^(scapula|clavicle)-/, shoulder: /^(humerus|scapula)-/, elbow: /^(ulna|radius)-/, radioulnar: /^(ulna|radius|carp1|carp2)-/, wrist: /^(carp|mc|pp)/, fingers: /^(carp|mc|pp|mp|dp)/, thumb: /^(carp|mc1|pp1|dp1)/,
       hip: /^(femur|tibia)-/, knee: /^(tibia|patella)-/, ankle: /^(foot|talus|tp)/, subtalar: /^(foot|tp)/, toes: /^(foot|tp|tm|td)/, spine: /^(skull|sternum|l|t)\d*$/, neck: /^(skull|mandible)$/, jaw: /^mandible$/, breathing: /^(rib|sternum)/, larynx: /^(thyroid|cricoid|hyoid|arytenoid)/,
+      body: /^(skull$|foot|td|carp2)/,
     };
     if (seg.endsWith(clip.side === 'r' ? '-l' : '-r') && !clip.def.both) return false;
     return L[clip.joint]?.test(seg) ?? false;
@@ -419,7 +450,7 @@ export class Motion {
 
   /** True while the pose changes from frame to frame. */
   get animating() {
-    return this.phase === 'pre' || this.phase === 'stop' || (this.phase === 'cycle' && this.playing);
+    return this.phase === 'pre' || this.phase === 'stop' || (this.phase === 'cycle' && (this.playing || this.glow !== (this.quiet ? 0 : 1)));
   }
 
   /** Rigid motion of a bone (or of an origin or insertion area on it), for landmarks and pins. */
@@ -438,6 +469,10 @@ export class Motion {
     let changed = this.dirty;
     this.dirty = false;
     if (this.playing) this.fire = (this.fire + dt * this.speed) % 1000;
+    if (this.glow !== (this.quiet ? 0 : 1)) {
+      this.glow = this.quiet ? Math.max(0, this.glow - dt / 0.4) : Math.min(1, this.glow + dt / 0.4);
+      changed = this.dirty = true;
+    }
     if (this.phase === 'pre') {
       this.w = Math.min(1, this.w + dt / this.fade);
       this.place(0);
@@ -713,7 +748,7 @@ export class Motion {
       }
       this.pose = out;
     }
-    const rise = c ? ease(Math.min(1, this.w)) * (0.55 + 0.45 * ease(Math.min(1, p * 2.2))) : 1 - e;
+    const rise = (c ? ease(Math.min(1, this.w)) * (0.55 + 0.45 * ease(Math.min(1, p * 2.2))) : 1 - e) * ease(this.glow);
     for (const l of this.looks) {
       // muscles that take turns: strong inside their part of the cycle, fading over a few per cent at its ends
       let part = 1;
@@ -725,7 +760,7 @@ export class Motion {
       for (const m of l.o.mats) {
         const org = (m as TissueMaterial).userData.org;
         if ((m as TissueMaterial).userData.kind !== 'muscle' && (m as TissueMaterial).userData.kind !== 'myocardium') continue;
-        org.uContract.value = l.work * (l.when ? part * ease(Math.min(1, this.w)) : rise);
+        org.uContract.value = l.work * (l.when ? part * ease(Math.min(1, this.w)) * ease(this.glow) : rise);
         org.uStretch.value = l.give * rise;
       }
     }
@@ -755,7 +790,7 @@ export class Motion {
   private allocate() {
     const st = this.st!, skel = this.skel!, H = this.halves!, objs = this.host.objects;
     this.release();
-    const none: TrackData = { id: '', keys: 1, loop: false, moving: new Map(), rigid: new Map(), ref: new Uint8Array(0), data: new Int16Array(0) };
+    const none: TrackData = { id: '', rig: '', keys: 1, loop: false, moving: new Map(), rigid: new Map(), ref: new Uint8Array(0), data: new Int16Array(0) };
     const list = this.structures(st, none, [], { r: H.r.active, l: H.l.active });
     this.bases.clear();
     let n = 0;
@@ -1085,14 +1120,7 @@ export class Motion {
     const cand: { s: Soft; d: number }[] = [];
     for (const s of this.soft) {
       if (!this.isSoft(s.o) || !s.o.root.visible || !use(s.o)) continue;
-      const set = s.fol ?? this.st.clusters[s.c];
-      box.makeEmpty();
-      const flip = s.half === 'l' ? -1 : 1;
-      for (const i of this.nodesOf(s)) {
-        const o = (s.base + i) * 12, x = flip * set.pos[i * 3], y = set.pos[i * 3 + 1], z = set.pos[i * 3 + 2], d = this.texData;
-        box.expandByPoint(v.set(d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3], d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7], d[o + 8] * x + d[o + 9] * y + d[o + 10] * z + d[o + 11]));
-      }
-      if (s.c >= 0 && this.st.clusters[s.c].half && s.o.rec.side === null) box.union(new THREE.Box3(new THREE.Vector3(-box.max.x, box.min.y, box.min.z), new THREE.Vector3(-box.min.x, box.max.y, box.max.z)));
+      this.softBox(s, box);
       box.expandByScalar(0.025);
       if (!ray.intersectsBox(box)) continue;
       box.getBoundingSphere(sph);
@@ -1129,6 +1157,67 @@ export class Motion {
     return hits.sort((p, q) => p.distance - q.distance);
   }
 
+  /** Box around the nodes of a bent structure. */
+  private softBox(s: Soft, box = new THREE.Box3()): THREE.Box3 {
+    const st = this.st!, set = s.fol ?? st.clusters[s.c], d = this.texData, flip = s.half === 'l' ? -1 : 1, v = new THREE.Vector3();
+    box.makeEmpty();
+    for (const i of this.nodesOf(s)) {
+      const o = (s.base + i) * 12, x = flip * set.pos[i * 3], y = set.pos[i * 3 + 1], z = set.pos[i * 3 + 2];
+      box.expandByPoint(v.set(d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3], d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7], d[o + 8] * x + d[o + 9] * y + d[o + 10] * z + d[o + 11]));
+    }
+    if (s.c >= 0 && st.clusters[s.c].half && s.o.rec.side === null) box.union(new THREE.Box3(new THREE.Vector3(-box.max.x, box.min.y, box.min.z), new THREE.Vector3(-box.min.x, box.max.y, box.max.z)));
+    return box;
+  }
+
+  /** Box around a structure where it is at present; null for one that has not moved. */
+  boxNow(o: SObj): THREE.Box3 | null {
+    if (this.phase === 'idle' || !this.st) return null;
+    const s = this.isSoft(o) ? this.soft.find((x) => x.o === o) : undefined;
+    if (s) return this.softBox(s).expandByScalar(0.008);
+    return o.root.matrixAutoUpdate ? null : o.box.clone().applyMatrix4(o.restMatrix.clone().invert().premultiply(o.root.matrix));
+  }
+
+  /** The vertex of a structure nearest to a point in the world, so that a label can stay on it while it moves. */
+  hold(id: string, p: THREE.Vector3): Hold | null {
+    const o = this.host.objects.get(id);
+    if (!o) return null;
+    const s = this.isSoft(o) ? this.soft.find((x) => x.o === o) : undefined, q = new THREE.Vector3();
+    let best = Infinity, out: { mesh: THREE.Mesh; i: number } | null = null;
+    for (const mesh of o.meshes) {
+      const a = s ? new THREE.BufferAttribute(this.skinned(s, mesh), 3) : (mesh.geometry as THREE.BufferGeometry).getAttribute('position');
+      q.copy(p);
+      if (!s) mesh.worldToLocal(q);
+      // the parts of a structure share one scale, so distances in their own space can be compared
+      for (let i = 0; i < a.count; i++) {
+        const e = (a.getX(i) - q.x) ** 2 + (a.getY(i) - q.y) ** 2 + (a.getZ(i) - q.z) ** 2;
+        if (e < best) {
+          best = e;
+          out = { mesh, i };
+        }
+      }
+    }
+    if (!out) return null;
+    const local = new THREE.Vector3().fromBufferAttribute((out.mesh.geometry as THREE.BufferGeometry).getAttribute('position'), out.i);
+    if (out.mesh !== o.root) local.applyMatrix4(out.mesh.matrix);
+    return { o, ...out, local };
+  }
+
+  /** Where a held vertex is at present, in the world. */
+  held(h: Hold): THREE.Vector3 {
+    const s = this.isSoft(h.o) ? this.soft.find((x) => x.o === h.o) : undefined;
+    if (!s) return h.o.root.localToWorld(h.local.clone());
+    const x = h.local.clone().applyMatrix4(h.o.restMatrix), g = h.mesh.geometry as THREE.BufferGeometry, d = this.texData;
+    const n = g.getAttribute('aNode').array, w = g.getAttribute('aNodeW').array, out = new THREE.Vector3();
+    for (let k = 0; k < 4; k++) {
+      const f = w[h.i * 4 + k] / 255, o = (s.base + n[h.i * 4 + k]) * 12;
+      if (!f) continue;
+      out.x += f * (d[o] * x.x + d[o + 1] * x.y + d[o + 2] * x.z + d[o + 3]);
+      out.y += f * (d[o + 4] * x.x + d[o + 5] * x.y + d[o + 6] * x.z + d[o + 7]);
+      out.z += f * (d[o + 8] * x.x + d[o + 9] * x.y + d[o + 10] * x.z + d[o + 11]);
+    }
+    return out;
+  }
+
   private usedNodes = new WeakMap<SObj, number[]>();
   /** The nodes that a structure follows, out of those it shares with its neighbours. */
   private nodesOf(s: Soft): number[] {
@@ -1157,22 +1246,6 @@ export class Motion {
     skinPoints(rest, null, { idx: g.getAttribute('aNode').array as Uint16Array, w: g.getAttribute('aNodeW').array as Uint8Array }, this.texData.subarray(s.base * 12), out, null);
     this.skinCache.set(mesh, { no: this.poseNo, p: out, n: null });
     return out;
-  }
-
-  /** Middle of a bent structure at present, for labels. */
-  centre(id: string): THREE.Vector3 | null {
-    const s = this.soft.find((x) => x.o.rec.id === id);
-    if (!s || !this.st || !this.isSoft(s.o)) return null;
-    const set = s.fol ?? this.st.clusters[s.c], list = this.nodesOf(s), n = list.length, d = this.texData;
-    const flip = s.half === 'l' ? -1 : 1;
-    const out = new THREE.Vector3();
-    for (const i of list) {
-      const o = (s.base + i) * 12, x = flip * set.pos[i * 3], y = set.pos[i * 3 + 1], z = set.pos[i * 3 + 2];
-      out.x += d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3];
-      out.y += d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7];
-      out.z += d[o + 8] * x + d[o + 9] * y + d[o + 10] * z + d[o + 11];
-    }
-    return out.multiplyScalar(1 / n);
   }
 
   dispose() {

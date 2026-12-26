@@ -23,6 +23,7 @@ const SYN: [RegExp, string][] = [
   [/\bpraecox/g, 'precox'],
   [/\bcoeli/g, 'celi'],
   [/\boesoph/g, 'esoph'],
+  [/\baduksi\b/g, 'adduksi'],
   [/ae\b/g, 'ae'],
 ];
 
@@ -59,6 +60,10 @@ const CRITICAL = [
   'coracoidea', 'coronoidea', 'coracoideum', 'ilium', 'ileum', 'metacarpi', 'metatarsi', 'metacarpalis', 'metatarsalis',
   'metacarpale', 'metatarsale', 'metacarpeae', 'metatarseae', 'malleus', 'malleolus', 'trochlea', 'trochlearis', 'humeralis',
   'femoralis', 'cervicalis', 'thoracica', 'lumbalis', 'sacralis', 'costalis', 'vertebralis', 'sternalis', 'acromialis',
+  // movements that are one or two letters apart, in the three languages students write them in
+  'abductio', 'adductio', 'abduction', 'adduction', 'abduksi', 'adduksi', 'protractio', 'retractio', 'protraction', 'retraction',
+  'protraksi', 'retraksi', 'inversio', 'eversio', 'inversion', 'eversion', 'inversi', 'eversi', 'pronatio', 'supinatio',
+  'inspiratio', 'exspiratio', 'inspirasi', 'ekspirasi', 'inspiration', 'expiration',
 ];
 // same structure, different (or wrong) ending: still the right answer
 const SAME: Record<string, string> = { majus: 'major', major: 'majus', minus: 'minor', minor: 'minus' };

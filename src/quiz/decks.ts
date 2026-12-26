@@ -1,11 +1,13 @@
 import type { DB } from '../data/db';
 import type { Bi, ClinicalCase, ContentEntry, LandmarkRec, PackId, StructureRec } from '../data/types';
 import { layerOf, type LayerId, type RegionId } from '../engine/layers';
+import { JOINT_NAMES, MOVEMENTS, type JointId, type MovementDef, type MovementId } from '../engine/motionTable';
+import { norm } from '../data/text';
 import { getCard } from './srs';
 
 export type QType =
   | 'name' | 'landmark' | 'find' | 'origin' | 'insertion' | 'nerve' | 'action' | 'joint' | 'boneType' | 'roots'
-  | 'lmBone' | 'articulates' | 'ligament' | 'axes' | 'from' | 'drains' | 'continues' | 'lobe' | 'case';
+  | 'lmBone' | 'articulates' | 'ligament' | 'axes' | 'from' | 'drains' | 'continues' | 'lobe' | 'movement' | 'mover' | 'case';
 
 export interface Question {
   id: string; // SRS card id
@@ -35,6 +37,10 @@ export interface Question {
   reveal?: string[];
   /** How many of the first `reveal` meshes belong to the structure the case is about. */
   lead?: number;
+  /** Movement questions: the clip that plays (engine/motion.ts). */
+  clip?: string;
+  /** Names that would not be plainly wrong and so are never offered as wrong options. */
+  avoid?: string[];
 }
 
 export interface DeckDef {
@@ -215,6 +221,121 @@ function lobeQuestions(db: DB, deck: string, lobeIds: Set<string>): Question[] {
       label: `${db.latin(l.k)} pulmonis ${/left-lung/.test(l.on) ? 'sinistri' : 'dextri'}`,
       id: `lobe:${l.k}`, type: 'lobe', key: l.k, ids: [l.on], side: l.side, landmark: l, answers: lobe, display: lobe[0],
       layers: ['respiratory'], packs: ['viscera'], ghost: false, region: 'thorax', deck, group: 'lobe', kind: 'landmark',
+    });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ movements
+/** Other ways to write a movement, beside its names in the movement table. */
+const SAY: Partial<Record<MovementId, string[]>> = {
+  'medial-rotation': ['rotatio interna', 'endorotatio', 'internal rotation', 'rotasi interna', 'endorotasi'],
+  'lateral-rotation': ['rotatio externa', 'exorotatio', 'external rotation', 'rotasi eksterna', 'eksorotasi'],
+  'horizontal-adduction': ['flexio horizontalis', 'horizontal flexion', 'fleksi horizontal'],
+  'horizontal-abduction': ['extensio horizontalis', 'horizontal extension', 'ekstensi horizontal'],
+  'elevation': ['elevatio'], 'depression': ['depressio'],
+  'protraction': ['protractio', 'abductio scapulae', 'abduksi skapula'], 'retraction': ['retractio', 'adductio scapulae', 'adduksi skapula'],
+  'upward-rotation': ['rotatio superior', 'rotatio lateralis', 'lateral rotation', 'rotasi superior', 'rotasi lateral'],
+  'downward-rotation': ['rotatio inferior', 'rotatio medialis', 'medial rotation', 'rotasi inferior', 'rotasi medial'],
+  'radial-deviation': ['abductio', 'deviatio radialis', 'abduction', 'abduksi', 'abduksi radial'],
+  'ulnar-deviation': ['adductio', 'deviatio ulnaris', 'adduction', 'adduksi', 'adduksi ulnar'],
+  'opposition': ['opposisi'],
+  'dorsiflexion': ['flexio dorsalis', 'dorsifleksi', 'dorsalfleksi', 'fleksi dorsal', 'dorsal flexion'],
+  'plantarflexion': ['plantarflexio', 'plantarflexion', 'fleksi plantar'],
+  'lateral-flexion': ['lateroflexio', 'laterofleksi'],
+  'opening': ['depressio', 'depression', 'depresi', 'depresi mandibula', 'membuka mulut', 'opening the mouth'],
+  'closing': ['elevatio', 'elevation', 'elevasi', 'elevasi mandibula', 'menutup mulut', 'closing the mouth'],
+  'protrusion': ['protrusio', 'protractio', 'protraksi'],
+  'laterotrusion': ['laterotrusion', 'laterotrusi', 'lateral deviation', 'deviasi lateral'],
+  'inspiration': ['inspiration', 'inhalatio', 'inhalasi', 'menarik napas'],
+  'expiration': ['expiration', 'ekspirasi', 'exhalatio', 'menghembuskan napas'],
+  'vocal-abduction': ['abductio', 'abduction', 'abduksi', 'abduksi plika vokalis'],
+  'vocal-adduction': ['adductio', 'adduction', 'adduksi', 'adduksi plika vokalis'],
+  'vocal-tension': ['tensio', 'tension', 'tensio plicae vocalis'],
+  'swallowing': ['deglutitio', 'elevatio', 'elevasi laring'],
+};
+/** Joints where flexion and extension also go by the names of the forward and the backward swing. */
+const SWING = new Set<JointId>(['shoulder', 'hip', 'spine', 'neck']);
+const JOINT_REGION: Partial<Record<JointId, RegionId>> = {
+  scapula: 'upper-limb', shoulder: 'upper-limb', elbow: 'upper-limb', radioulnar: 'upper-limb', wrist: 'upper-limb', fingers: 'upper-limb', thumb: 'upper-limb',
+  hip: 'lower-limb', knee: 'lower-limb', ankle: 'lower-limb', subtalar: 'lower-limb', toes: 'lower-limb', larynx: 'larynx', jaw: 'head-neck', neck: 'head-neck', breathing: 'thorax',
+};
+/** Joints whose movements are plausible answers for each other, and whose muscles are. */
+const FAMILY: JointId[][] = [
+  ['scapula'], ['shoulder', 'elbow', 'radioulnar', 'wrist', 'fingers', 'thumb'], ['hip', 'knee', 'ankle', 'subtalar', 'toes'], ['spine', 'neck'], ['jaw'], ['breathing', 'larynx'],
+];
+const CREW: JointId[][] = [
+  ['scapula', 'shoulder'], ['elbow', 'radioulnar'], ['wrist', 'fingers', 'thumb'], ['hip'], ['knee'], ['ankle', 'subtalar', 'toes'], ['spine', 'breathing'], ['neck', 'jaw'], ['larynx'],
+];
+/** Heads and bellies without an entry of their own, by the muscle they are asked as. */
+const HEAD_OF: [RegExp, string][] = [
+  [/-of-masseter$/, 'Musculus masseter'], [/-of-lateral-pterygoid-muscle$/, 'Musculus pterygoideus lateralis'], [/-of-digastric-muscle$/, 'Musculus digastricus'],
+];
+/** Muscles that help a little or are said to, beside the synergists in the table. They are not offered as wrong options. */
+const ERECTOR = 'iliocostalis-lumborum-muscle iliocostalis-thoracis-muscle longissimus-thoracis-muscle spinalis-thoracis-muscle';
+const ADDUCTORS = 'adductor-longus adductor-brevis adductor-magnus adductor-minimus';
+const ARGUABLE: Record<string, string> = {
+  'scapula-depression': 'serratus-anterior-muscle sternocostal-head-of-pectoralis-major-muscle', 'scapula-protraction': 'sternocostal-head-of-pectoralis-major-muscle',
+  'scapula-retraction': 'latissimus-dorsi-muscle', 'scapula-downward-rotation': 'sternocostal-head-of-pectoralis-major-muscle', 'shoulder-adduction': 'subscapularis-muscle teres-minor-muscle',
+  'shoulder-abduction': 'infraspinatus-muscle subscapularis-muscle', 'shoulder-horizontal-adduction': 'subscapularis-muscle', 'shoulder-horizontal-abduction': 'latissimus-dorsi-muscle teres-major-muscle',
+  'radioulnar-pronation': 'brachioradialis-muscle palmaris-longus-muscle', 'wrist-flexion': 'flexor-pollicis-longus abductor-pollicis-longus', 'wrist-extension': 'extensor-pollicis-longus',
+  'wrist-radial-deviation': 'extensor-pollicis-longus', 'wrist-ulnar-deviation': 'extensor-digiti-minimi', 'fingers-extension': 'lumbrical-muscles-of-hand dorsal-interossei-muscles-of-hand palmar-interossei-muscles',
+  'thumb-abduction': 'extensor-pollicis-brevis opponens-pollicis-muscle superficial-head-of-flexor-pollicis-brevis', 'thumb-adduction': 'dorsal-interossei-muscles-of-hand palmar-interossei-muscles deep-head-of-flexor-pollicis-brevis extensor-pollicis-longus',
+  'thumb-flexion': 'oblique-head-of-adductor-pollicis', 'thumb-opposition': 'oblique-head-of-adductor-pollicis',
+  'hip-flexion': `${ADDUCTORS} gluteus-minimus-muscle gracilis-muscle`, 'hip-extension': 'gluteus-medius-muscle', 'hip-abduction': 'piriformis-muscle gluteus-maximus-muscle sartorius-muscle obturator-internus superior-gemellus-muscle inferior-gemellus-muscle',
+  'hip-adduction': 'quadratus-femoris-muscle obturator-externus gluteus-maximus-muscle psoas-major', 'hip-medial-rotation': `${ADDUCTORS} semitendinosus-muscle semimembranosus-muscle pectineus-muscle psoas-major`,
+  'hip-lateral-rotation': `${ADDUCTORS} psoas-major gluteus-medius-muscle long-head-of-biceps-femoris pectineus-muscle`, 'hip-tailor': 'psoas-major',
+  'subtalar-inversion': 'medial-head-of-gastrocnemius soleus-muscle extensor-hallucis-longus', 'spine-lateral-flexion': `${ERECTOR} rectus-abdominis-muscle psoas-major`, 'spine-rotation': ERECTOR,
+  'breathing-inspiration': `quadratus-lumborum-muscle ${ERECTOR}`, 'breathing-expiration': 'quadratus-lumborum-muscle', 'neck-flexion': 'scalenus-medius-muscle scalenus-posterior-muscle',
+  'neck-extension': 'sternocleidomastoid-muscle', 'neck-lateral-flexion': 'longus-colli-muscle longus-capitis-muscle longissimus-capitis-muscle semispinalis-colli-muscle spinalis-capitis-muscle',
+  'neck-rotation': 'scalenus-anterior-muscle scalenus-medius-muscle scalenus-posterior-muscle longus-colli-muscle spinalis-capitis-muscle semispinalis-colli-muscle',
+};
+/** Names that are partly true of a movement: dorsiflexion is an extension in the strict sense. */
+const HALF_TRUE: Partial<Record<MovementId, string[]>> = { dorsiflexion: ['Flexio', 'Extensio'], inversion: ['Adductio'], eversion: ['Abductio'] };
+// movements with a name of their own that nobody is examined on
+const UNNAMED = new Set<MovementId>(['walking', 'squatting', 'tailor', 'intrinsic-grip']);
+
+export const movementId = (d: MovementDef) => `${d.joint}-${d.movement}`;
+/** A movement with its joint, in Latin: "Abductio, articulatio humeri". */
+export function movementTitle(id: string): string {
+  const d = MOVEMENTS.find((m) => movementId(m) === id);
+  if (!d) return id;
+  const j = JOINT_NAMES[d.joint].la;
+  return `${d.name.la}, ${j.charAt(0).toLowerCase()}${j.slice(1)}`;
+}
+
+function movementQuestions(db: DB, english: boolean, deck: string): Question[] {
+  const out: Question[] = [];
+  const plain = (raw: string) => raw.replace(/^~/, '');
+  /** the muscles of a role as they are asked for: whole muscles, not their heads */
+  const whole = (keys: string[]) => [...new Set(keys.map((raw) => {
+    const s = db.byKey.get(plain(raw))?.[0];
+    const p = s && db.parentConcept(s);
+    return p && db.content.get(p)?.kind === 'muscle' ? p : plain(raw);
+  }))];
+  /** Latin names of the muscles of a role */
+  const named = (keys: string[]) => [...new Set(keys.flatMap((raw) => HEAD_OF.find(([re]) => re.test(raw))?.[1] ?? whole([raw]).map((k) => db.latin(k))))];
+  for (const d of MOVEMENTS) {
+    if (d.loop || d.movement === 'squatting') continue;
+    const joint = JOINT_NAMES[d.joint].la, region = JOINT_REGION[d.joint];
+    const ids = [...new Set(d.prime.flatMap((k) => meshesFor(db, plain(k), k[0] === '~' ? 'l' : 'r')))];
+    const base = { key: `motion:${movementId(d)}-r`, ids, side: d.both ? null : ('r' as const), layers: ['skeleton', 'muscles'] as LayerId[], packs: ['skeleton', 'muscles'] as PackId[], ghost: false, region, deck, kind: 'movement', clip: `${movementId(d)}-r` };
+    if (!UNNAMED.has(d.movement)) {
+      const swing = SWING.has(d.joint) ? (d.movement === 'flexion' ? ['anteflexio', 'antefleksi', 'anteversio', 'anteversi'] : d.movement === 'extension' ? ['retroflexio', 'retrofleksi', 'retroversio', 'retroversi'] : []) : [];
+      // a movement that contains the right one in its name ("Flexio" for "Flexio lateralis") would be half right
+      const words = norm(d.name.la).split(' ');
+      const family = FAMILY.find((f) => f.includes(d.joint))!, near = new Set(MOVEMENTS.filter((m) => family.includes(m.joint) && !UNNAMED.has(m.movement)).map((m) => m.name.la));
+      const avoid = [...new Set(MOVEMENTS.map((m) => m.name.la))].filter((n) => n !== d.name.la && (!near.has(n) || norm(n).split(' ').every((w) => words.includes(w)))).concat(HALF_TRUE[d.movement] ?? []);
+      out.push({
+        ...base, id: `movement:${movementId(d)}`, type: 'movement', label: joint, display: d.name.la, group: d.joint, avoid,
+        answers: [...new Set([d.name.la, d.name.en, d.name.id, ...(SAY[d.movement] ?? []), ...swing])],
+      });
+    }
+    const names = named(d.prime);
+    const answers = [...new Set([...names, ...[...whole(d.prime), ...d.prime.map(plain)].flatMap((k) => db.answersFor(k, { english }))])];
+    out.push({
+      ...base, id: `mover:${movementId(d)}`, type: 'mover', label: movementTitle(movementId(d)), display: names.join(', '), oneOf: names, answers, group: String(CREW.findIndex((f) => f.includes(d.joint))),
+      avoid: named([...d.assist, ...(ARGUABLE[movementId(d)] ?? '').split(' ').filter(Boolean)]),
     });
   }
   return out;
@@ -413,6 +534,15 @@ export const DECKS: DeckDef[] = [
         ...factQuestions(db, 'pa8', keysOf(veins), ['drains', 'continues'], ['skeleton', 'veins'], ['skeleton', 'vessels'], undefined, limbOf('vein')),
       ];
     },
+  },
+  {
+    id: 'mv', code: 'Mv', en: 'Movements', idn: 'Gerakan sendi',
+    blurb: {
+      en: 'The model moves. Name the movement, or a muscle that makes it.',
+      id: 'Modelnya bergerak. Sebutkan nama gerakannya atau otot yang menghasilkannya.',
+    },
+    types: ['movement', 'mover'], packs: ['skeleton', 'muscles'],
+    build: (db, english) => movementQuestions(db, english, 'mv'),
   },
   {
     id: 'dx', code: 'Dx', en: 'Clinical cases', idn: 'Kasus klinis',

@@ -48,6 +48,7 @@ const PACK_LAYERS: Partial<Record<PackId, LayerId[]>> = {
 const GUTTER = 16;
 const GAUGE_W = 176;
 const TRAY_H = 70;
+const HEADER_H = 12 + 52 + 8;
 const BAR_H = 76;
 const BAR_H_COMPACT = 98;
 
@@ -109,6 +110,8 @@ export default function App() {
   const [motionJoint, setMotionJoint] = useState<JointId>('shoulder');
   const [onlyWorking, setOnlyWorking] = useState(true);
   const clipRun = useRef(0);
+  /** movement named in the address the page was opened with */
+  const [linkClip, setLinkClip] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('m'));
   const player = engine?.motion ?? null;
 
   const setSettings = useCallback((p: Partial<Settings>) => {
@@ -314,8 +317,11 @@ export default function App() {
       const o = engine.objects.get(id);
       if (!o) return null;
       o.root.updateMatrixWorld(true);
-      const w = world ?? engine.worldPointOn(id, o.center);
-      return { id, local: o.root.worldToLocal(w.clone()), surface: !!world };
+      const bent = engine.motion.isSoft(o);
+      const w = world ?? (bent ? engine.motion.boxNow(o)!.getCenter(new THREE.Vector3()) : engine.worldPointOn(id, o.center));
+      // anything but a bone can bend: remember the spot on its surface as well
+      const hold = o.rec.pack === 'skeleton' ? null : engine.motion.hold(id, w);
+      return { id, local: bent && hold ? hold.local : o.root.worldToLocal(w.clone()), surface: !!world, hold };
     };
     const pp = pickPoint.current;
     pickPoint.current = null;
@@ -410,7 +416,8 @@ export default function App() {
     if (!engine || mode === 'quiz') return;
     const apply = () => {
       const w = window.innerWidth, h = window.innerHeight;
-      const safeB = probe.current ? parseFloat(getComputedStyle(probe.current).paddingBottom) || 0 : 0;
+      const safe = probe.current ? getComputedStyle(probe.current) : null;
+      const safeB = parseFloat(safe?.paddingBottom ?? '') || 0, safeT = parseFloat(safe?.paddingTop ?? '') || 0;
       let left = 0, right = 0, bottom = 0;
       if (inAtlas) {
         const bar = loadedClip ? (compact ? BAR_H_COMPACT : BAR_H) + 10 : 0;
@@ -420,23 +427,24 @@ export default function App() {
           bottom = GUTTER + TRAY_H + 8 + bar;
         } else {
           left = GUTTER + 44;
-          const sheetH = rightPanel ? (sheet === 'peek' ? 112 : Math.round(h * 0.5)) : 0;
+          const sheetH = rightPanel ? (sheet === 'peek' ? (sel ? 112 : 78) : Math.round(h * 0.5)) : 0;
           bottom = GUTTER + 64 + safeB + 8 + sheetH + bar;
         }
       }
-      engine.setInsets(left, right, bottom);
+      engine.setInsets(left, right, bottom, HEADER_H + safeT);
     };
     apply();
     window.addEventListener('resize', apply);
     return () => window.removeEventListener('resize', apply);
-  }, [engine, mode, inAtlas, rightPanel, sheet, compact, loadedClip]);
+  }, [engine, mode, inAtlas, rightPanel, sheet, compact, loadedClip, sel]);
 
-  // keep the URL pointing at the selection
+  // keep the URL pointing at the selection and the movement, so that it can be shared
   useEffect(() => {
-    if (!inAtlas) return;
-    const h = sel?.type === 'structure' ? `#s=${sel.id}` : '';
+    if (!inAtlas || linkClip || !boot.done) return;
+    const parts = [sel?.type === 'structure' ? `s=${sel.id}` : '', loadedClip ? `m=${loadedClip.id}` : ''].filter(Boolean);
+    const h = parts.length ? `#${parts.join('&')}` : '';
     if (window.location.hash !== h) history.replaceState(null, '', h || window.location.pathname + window.location.search);
-  }, [sel, inAtlas]);
+  }, [sel, inAtlas, loadedClip, linkClip, boot.done]);
 
   // ------------------------------------------------------------------ picking and hover
   useEffect(() => {
@@ -563,6 +571,15 @@ export default function App() {
 
   const onKey = (key: string) => {
     if (!db) return;
+    if (key.startsWith('motion:')) {
+      // a movement from the quiz
+      const clip = clipsOfJoints(db, 'r').find((c) => c.id === key.slice(7));
+      setSel(null);
+      setMode('motion');
+      setMotionSide('r');
+      if (clip) void playClip(clip);
+      return;
+    }
     const it = db.search.find((s) => s.key === key && s.type !== 'landmark') ?? db.search.find((s) => s.key === key);
     if (it) pickSearch(it);
     else setSel({ type: 'concept', key, ids: [] });
@@ -691,6 +708,20 @@ export default function App() {
     }
   };
 
+  // open the movement a link points at
+  useEffect(() => {
+    if (!linkClip || !boot.done || !player || !db) return;
+    const s = linkClip.endsWith('-l') ? 'l' : 'r';
+    const solo = /^m:([^:]+?)(-[lr]|:.+)$/.exec(linkClip);
+    const clip = (solo ? clipsForKey(db, solo[1], s) : clipsOfJoints(db, s)).find((c) => c.id === linkClip);
+    setLinkClip(null);
+    if (!clip) return;
+    if (!solo) setMode('motion');
+    setMotionSide(s);
+    void playClip(clip);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkClip, boot.done, player, db]);
+
   const stopClip = useCallback(() => {
     clipRun.current++;
     player?.stop();
@@ -784,7 +815,7 @@ export default function App() {
   );
 
   return (
-    <div className="app" data-quality={settings.quality} data-mode={mode} data-intro={intro || undefined} data-compact={compact || undefined} onPointerDownCapture={() => boot.done && !touched && setTouched(true)}>
+    <div className="app" data-quality={settings.quality} data-mode={mode} data-intro={intro || undefined} data-compact={compact || undefined} data-clip={(inAtlas && !!loadedClip) || undefined} onPointerDownCapture={() => boot.done && !touched && setTouched(true)}>
       <div className="stage">
         <div className="viewport" ref={holder} onPointerDown={() => setTouched(true)} />
         {ready && (
@@ -818,7 +849,7 @@ export default function App() {
                 ) : mode === 'motion' ? (
                   compact ? (
                     <Sheet h={sheet} onH={setSheet} label={t.sheetHandle} className="motion-sheet">
-                      <div className="sheet-scroll">{motionPanel}</div>
+                      {motionPanel}
                     </Sheet>
                   ) : (
                     <aside className="side-panel glass settle">{motionPanel}</aside>

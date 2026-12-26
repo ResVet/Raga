@@ -1,13 +1,13 @@
 import type { DB } from '../data/db';
 import type { Lang } from '../data/types';
 import type { Strings } from '../i18n';
-import type { QType, Question } from '../quiz/decks';
+import { movementTitle, type QType, type Question } from '../quiz/decks';
 
 /** Short name of each question type, for the chips in the setup and the progress table. */
 export const TYPE_LABEL: Record<QType, keyof Strings> = {
   name: 'qName', landmark: 'qLandmark', find: 'qFind', origin: 'qOrigin', insertion: 'qInsertion', nerve: 'qNerve',
   action: 'qAction', joint: 'qJoint', boneType: 'qBoneType', roots: 'qRoots', lmBone: 'qLmBone', articulates: 'qArticulates',
-  ligament: 'qLigament', axes: 'qAxes', from: 'qFrom', drains: 'qDrains', continues: 'qContinues', lobe: 'qLobe', case: 'qCase',
+  ligament: 'qLigament', axes: 'qAxes', from: 'qFrom', drains: 'qDrains', continues: 'qContinues', lobe: 'qLobe', movement: 'qMovement', mover: 'qMover', case: 'qCase',
 };
 
 // Card ids start with the question type, except landmark cards, which were stored as "lm:" from the first version on.
@@ -34,6 +34,8 @@ export function promptFor(q: Question, t: Strings, lang: Lang): string {
     case 'drains': return t.promptDrains;
     case 'continues': return t.promptContinues;
     case 'lobe': return t.promptLobe;
+    case 'movement': return t.promptMovement;
+    case 'mover': return t.promptMover;
     case 'case': return q.case?.stem[lang] ?? q.case?.stem.en ?? '';
   }
 }
@@ -55,5 +57,5 @@ export function cardLabel(db: DB, t: Strings, lang: Lang, cardId: string): { typ
     const stem = c ? (c.stem[lang] ?? c.stem.en ?? '') : key;
     return { type: t.qCase, name: stem.length > 90 ? stem.slice(0, 88).trimEnd() + '…' : stem, latin: false };
   }
-  return { type: label ? t[label] : raw, name: db.latin(key), latin: true };
+  return { type: label ? t[label] : raw, name: type === 'movement' || type === 'mover' ? movementTitle(key) : db.latin(key), latin: true };
 }
