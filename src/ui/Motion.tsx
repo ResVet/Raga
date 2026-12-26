@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Motion, MotionClip } from '../engine/motion';
-import { JOINT_GROUPS, JOINT_NAMES, type JointId, type MovementDef } from '../engine/motionTable';
+import { JOINT_GROUPS, JOINT_NAMES, reading, type JointId, type MovementDef } from '../engine/motionTable';
 import { fmt } from '../i18n';
 import { DETAIL, OUTLINE } from './BodyMap';
 import { useApp } from './ctx';
@@ -69,7 +69,7 @@ const arc = (c: number, r: number, a: number, b: number) => {
   const at = (t: number) => `${(c + r * Math.sin(2 * Math.PI * t)).toFixed(2)} ${(c - r * Math.cos(2 * Math.PI * t)).toFixed(2)}`;
   return `M${at(a)}A${r} ${r} 0 ${b - a > 0.5 ? 1 : 0} 1 ${at(b)}`;
 };
-const ends = (d: MovementDef): [number, number] => [shown(d.show[0], d.from), shown(d.show[0], d.to)];
+const ends = (d: MovementDef): [number, number] => [reading(d.show[0], d.from), reading(d.show[0], d.to)];
 
 /** Small drawing of a range of movement. */
 function Fan({ def, flip }: { def: MovementDef; flip: boolean }) {
@@ -385,7 +385,7 @@ export function MotionBar({ player, clip, only, onOnly, onStop }: { player: Moti
         </span>
         <span className="mb-read">
           {def.show.map((s, i) => (
-            <span key={s.dof} className={i ? 'more' : 'main'}>
+            <span key={i} className={i ? 'more' : 'main'}>
               {s.tag && <small>{s.tag}</small>}
               <output ref={(el) => { outs.current[i] = el; }} className="num" aria-label={s.tag ? `${t.angle} ${s.tag}` : t.angle} aria-live="off">
                 0

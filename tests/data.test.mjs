@@ -1,4 +1,4 @@
-// The painted attachment areas and the names that were corrected in pipeline/fix_attachments.mjs.
+// The painted attachment areas, the names, and the landmarks against the bones and organs that carry them.
 import fs from 'node:fs';
 let failed = 0;
 const check = (ok, msg, more = '') => {
@@ -29,6 +29,45 @@ const is = (m, re, k) => { const s = kinds(m, re); return s.size === 1 && s.has(
 check(is('serratus-anterior-muscle', /rib/, 'origin') && is('serratus-anterior-muscle', /scapula/, 'insertion'), 'the serratus anterior runs from the ribs to the scapula');
 check(is('descending-part-of-trapezius-muscle', /occipital/, 'origin') && is('descending-part-of-trapezius-muscle', /clavicle/, 'insertion'), 'the descending trapezius runs from the occiput to the clavicle');
 check(is('scalenus-anterior-muscle', /rib/, 'insertion') && is('pectoralis-minor-muscle', /scapula/, 'insertion') && is('external-abdominal-oblique-muscle', /hip/, 'insertion'), 'scalenus anterior, pectoralis minor and external oblique end where the books say');
+
+// ------------------------------------------------------------------ names
+const written = new Map(json('content').map((c) => [c.key, c])), marks = json('landmarks');
+check(cat.every((s) => s.id && s.k) && ids.size === cat.length, 'every structure has an id of its own');
+const plain = cat.filter((s) => s.pack !== 'attachments');
+const odd = [...plain, ...marks].filter((s) => /\?|\/\/|\.$/.test(s.en));
+check(odd.length === 0, 'no leftovers in the names', odd.map((s) => s.en).join(' | '));
+const mute = [...plain, ...marks].filter((s) => !s.la && !written.get(s.k)?.la);
+check(mute.length === 0, 'every structure and landmark has a Latin name', mute.map((s) => s.k).join(' '));
+
+// ------------------------------------------------------------------ landmarks
+const boxes = new Map();
+for (const pack of new Set(plain.map((s) => s.pack))) {
+  const g = nodes(`ultra/${pack}`);
+  for (const n of g.nodes) {
+    if (n.mesh === undefined) continue;
+    const t = n.translation ?? [0, 0, 0], k = n.scale ?? [1, 1, 1], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (const q of g.meshes[n.mesh].primitives) {
+      const a = g.accessors[q.attributes.POSITION], f = a.normalized ? 1 / 32767 : 1;
+      for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], a.min[i] * f * k[i] + t[i]); hi[i] = Math.max(hi[i], a.max[i] * f * k[i] + t[i]); }
+    }
+    boxes.set(n.name, [lo, hi]);
+  }
+}
+const without = plain.filter((s) => !boxes.has(s.id));
+check(without.length === 0, 'every structure has a mesh', without.map((s) => s.id).join(' '));
+check(marks.every((l) => ids.has(l.on)), 'every landmark lies on a structure of the model');
+check(new Set(marks.map((l) => `${l.on} ${l.k}`)).size === marks.length, 'no landmark is listed twice');
+const far = marks.filter((l) => { const b = boxes.get(l.on); return !b || l.p.some((v, i) => v < b[0][i] - 0.004 || v > b[1][i] + 0.004); });
+check(far.length === 0, 'every landmark lies on its bone or organ', far.map((l) => `${l.on}|${l.k}`).join(' '));
+check(marks.every((l) => Math.abs(Math.hypot(...l.n) - 1) < 0.02), 'every landmark knows from which side it is seen');
+const same = marks.filter((l) => l.k === ids.get(l.on).k);
+check(same.length === 0, 'no landmark repeats the name of its bone', same.map((l) => l.k).join(' '));
+const at = (on, k) => marks.find((l) => l.on === on && l.k === k)?.p;
+for (const s of ['r', 'l']) {
+  const m = s === 'r' ? 1 : -1; // medial is towards x = 0
+  check(at(`femur-${s}`, 'medial-supracondylar-line')[0] * m > at(`femur-${s}`, 'lateral-supracondylar-line')[0] * m, `femur ${s}: the medial line is the medial one`);
+}
+
 if (failed) {
   console.error(`${failed} data checks failed`);
   process.exit(1);

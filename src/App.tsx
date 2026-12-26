@@ -264,7 +264,7 @@ export default function App() {
             if (l !== 'attachments') setAtlas((a) => ({ ...a, layers: { ...a.layers, [l]: true } }));
             setSel({ type: 'structure', id: s });
             setSheet('half');
-            engine.frameIds([s], { pad: 2 });
+            window.setTimeout(() => engine.frameIds([s], { pad: 2, dir: engine.bestSide([s]) }), 60);
           });
         }
         // warm the most used packs while the user looks around (fine pointers only)
@@ -544,6 +544,27 @@ export default function App() {
     if (atlas.region && engine && ids.some((id) => engine.objects.get(id) && !inRegion(engine, id, atlas.region!))) setAtlas((a) => ({ ...a, region: null }));
   };
 
+  // a bone that is shown alone because others hide the landmark that was asked for; it ends with that landmark
+  const alone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!alone.current || (sel?.type === 'landmark' && sel.lm.on === alone.current) || (sel?.type === 'structure' && sel.id === alone.current)) return;
+    const id = alone.current;
+    alone.current = null;
+    setIsolate((v) => (v?.length === 1 && v[0] === id ? null : v));
+  }, [sel]);
+
+  /** Flies to a landmark. Where other bones stand in the way its own bone is shown alone. */
+  const goLandmark = (lm: LandmarkRec, dist: number, outwards = false) => {
+    if (!engine) return;
+    const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
+    const n = new THREE.Vector3(...lm.n), o = engine.objects.get(lm.on);
+    if (outwards && o) n.multiplyScalar(0.6).add(p.clone().sub(o.center).normalize().multiplyScalar(0.4));
+    if (engine.covered(p, engine.framePoint(p, n, dist), lm.on) && !isolate) {
+      alone.current = lm.on;
+      setIsolate([lm.on]);
+    }
+  };
+
   const pickSearch = async (it: SearchItem) => {
     if (!engine || !db) return;
     if (modeRef.current !== 'atlas' && modeRef.current !== 'motion') setMode('atlas');
@@ -556,10 +577,7 @@ export default function App() {
       revealIds([lm.on]);
       setSel({ type: 'landmark', lm });
       setSheet('half');
-      const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-      const o = engine.objects.get(lm.on);
-      const out = o ? p.clone().sub(o.center).normalize() : new THREE.Vector3(...lm.n);
-      engine.framePoint(p, new THREE.Vector3(...lm.n).multiplyScalar(0.6).add(out.multiplyScalar(0.4)), Math.max(0.2, (o?.radius ?? 0.1) * 1.5));
+      window.setTimeout(() => goLandmark(lm, Math.max(0.2, (engine.objects.get(lm.on)?.radius ?? 0.1) * 1.5), true), 60);
       return;
     }
     if (!it.ids.length) {
@@ -579,7 +597,7 @@ export default function App() {
     if (it.type === 'structure' && ids.length === 1) setSel({ type: 'structure', id: ids[0] });
     else setSel({ type: 'concept', key: it.key, ids });
     setSheet('half');
-    window.setTimeout(() => engine.frameIds(ids, { pad: compact ? 1.25 : 1.7 }), 30);
+    window.setTimeout(() => engine.frameIds(ids, { pad: compact ? 1.25 : 1.7, dir: engine.bestSide(ids) }), 60);
   };
 
   const onKey = (key: string) => {
@@ -603,8 +621,7 @@ export default function App() {
     const lm = (db.lmByKey.get(key) ?? []).find((l) => l.on === boneId) ?? db.lmByKey.get(key)?.[0];
     if (!lm) return onKey(key);
     setSel({ type: 'landmark', lm });
-    const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-    engine.framePoint(p, new THREE.Vector3(...lm.n), 0.18);
+    goLandmark(lm, 0.18);
   };
 
   // hovering a landmark in the tag lights up its area; after a short pause the camera flies to it
@@ -614,10 +631,7 @@ export default function App() {
     const key = lm?.k ?? hl;
     engine.highlightLandmark(key);
     setLandmarkAreas(engine, list, key);
-    if (lm && fly) {
-      const p = engine.worldPointOn(lm.on, new THREE.Vector3(...lm.p));
-      engine.framePoint(p, new THREE.Vector3(...lm.n), 0.2);
-    }
+    if (lm && fly) goLandmark(lm, 0.2);
   };
 
   const onRegion = async (r: RegionId) => {
@@ -644,7 +658,7 @@ export default function App() {
     if (sel.type === 'landmark') {
       const p = engine.worldPointOn(sel.lm.on, new THREE.Vector3(...sel.lm.p));
       engine.framePoint(p, new THREE.Vector3(...sel.lm.n), 0.16);
-    } else engine.frameIds(selIds, { pad: compact ? 1.25 : 1.6 });
+    } else engine.frameIds(selIds, { pad: compact ? 1.25 : 1.6, dir: engine.bestSide(selIds) });
   };
 
   const isolateSel = () => {

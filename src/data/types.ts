@@ -30,6 +30,8 @@ export interface LandmarkRec {
   side: Side;
   p: Vec3;
   n: Vec3;
+  /** openings: radius of the area that takes in the rim, in metres */
+  r?: number;
   variant?: boolean;
 }
 

@@ -9,6 +9,6 @@ export { Skeleton } from '../src/engine/skeleton';
 export { bindVertices, skinPoints } from '../src/engine/soft';
 export { TRACKS, poseAt } from '../src/engine/tracks';
 export { decodeTrack, nodeMotion, POS_Q } from '../src/engine/rigStore';
-export { MOVEMENTS, MUSCLES, JOINT_KEYS, JOINT_GROUPS, JOINT_NAMES } from '../src/engine/motionTable';
+export { BLADE, MOVEMENTS, MUSCLES, JOINT_KEYS, JOINT_GROUPS, JOINT_NAMES } from '../src/engine/motionTable';
 export { placeOf } from '../src/engine/motion';
 export { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';

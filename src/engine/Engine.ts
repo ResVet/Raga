@@ -175,6 +175,8 @@ export class Engine {
 
   // markers
   private lmMesh: THREE.InstancedMesh | null = null;
+  /** where the camera stood when the beads were last sized */
+  private lmEye = new THREE.Vector3(1e9, 0, 0);
   private lmList: LandmarkRec[] = [];
   private lmHighlight: string | null = null;
   private pin: THREE.Group | null = null;
@@ -901,6 +903,25 @@ export class Engine {
     return hit;
   }
 
+  /**
+   * The side from which most of a structure can be seen past everything else that is shown, or undefined when the
+   * present one is about as good: turning the body costs orientation, so it has to be worth it.
+   */
+  bestSide(ids: Iterable<string>): THREE.Vector3 | undefined {
+    const list = [...ids], box = new THREE.Box3();
+    for (const id of list) { const o = this.objects.get(id); if (o) box.union(o.box); }
+    if (this.motion.busy || box.isEmpty()) return undefined;
+    const now = this.camera.position.clone().sub(this.controls.target).normalize();
+    const current = this.visibleShare(list, now), side = box.min.x + box.max.x > 0.02 ? 1 : -1;
+    const views: [number, number, number, number][] = [[0, 0.08, 1, 1], [0, 0.08, -1, 1], [side, 0.08, 0.05, 0.95], [0.7 * side, 0.12, 0.7, 0.95], [0.7 * side, 0.12, -0.7, 0.95], [-side, 0.08, 0.05, 0.75], [0, 0.95, 0.3, 0.7], [0, -0.95, 0.3, 0.6]];
+    let best: THREE.Vector3 | undefined, most = Math.max(0.02, current * 1.4);
+    for (const [x, y, z, weight] of views) {
+      const dir = new THREE.Vector3(x, y, z).normalize(), v = this.visibleShare(list, dir) * weight;
+      if (v > most) { most = v; best = dir; }
+    }
+    return best;
+  }
+
   view(name: 'anterior' | 'posterior' | 'left' | 'right' | 'superior' | 'inferior') {
     const t = this.controls.target.clone();
     const d = this.camera.position.distanceTo(t);
@@ -958,13 +979,18 @@ export class Engine {
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
     const nv = new THREE.Vector3();
+    // the beads keep their size on the screen: close up they would cover what they point at
+    const eye = this.camera.position, px = (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / Math.max(1, this.container.clientHeight);
+    const touch = window.matchMedia?.('(pointer: coarse)').matches ? 1.35 : 1;
+    this.lmEye.copy(eye);
     this.lmList.forEach((l, i) => {
       const bm = this.motion.boneMatrix(l.on);
       nv.set(l.n[0], l.n[1], l.n[2]);
       if (bm) nv.transformDirection(bm);
       const hi = l.k === this.lmHighlight;
-      const p = this.worldPointOn(l.on, new THREE.Vector3(...l.p)).addScaledVector(nv, 0.0012);
-      const s = hi ? 1.5 : 1;
+      const p = this.worldPointOn(l.on, new THREE.Vector3(...l.p));
+      const r = THREE.MathUtils.clamp((hi ? 8 : 6) * touch * px * p.distanceTo(eye), 0.0004, hi ? 0.0032 : 0.0024), s = r / 0.0021;
+      p.addScaledVector(nv, Math.min(0.0012, r * 0.6));
       m.makeScale(s, s, s).setPosition(p);
       this.lmMesh!.setMatrixAt(i, m);
       this.lmMesh!.setColorAt(i, c.set(LANDMARK_COLORS[landmarkKind(`${l.en} ${l.la ?? ''}`)]));
@@ -1019,7 +1045,7 @@ export class Engine {
       const kind = landmarkKind(`${l.en} ${l.la ?? ''}`);
       const hi = l.k === this.areaHi;
       if (hi) this.areaHiShown = true;
-      LM.pos.value[i].set(l.p[0], l.p[1], l.p[2], landmarkRadius(kind, o.radius) * (hi ? 1.1 : this.areaHi ? 0.7 : 0.85));
+      LM.pos.value[i].set(l.p[0], l.p[1], l.p[2], l.r ?? landmarkRadius(kind, o.radius) * (hi ? 1.1 : this.areaHi ? 0.7 : 0.85));
       col.set(LANDMARK_COLORS[kind]);
       LM.col.value[i].set(col.r, col.g, col.b, hi ? 1 : 0);
       const n = pv.set(l.n[0], l.n[1], l.n[2]);
@@ -1425,6 +1451,7 @@ export class Engine {
   private renderFrame(full: boolean) {
     const r = this.renderer;
     this.camera.updateMatrixWorld();
+    if (this.lmMesh && this.camera.position.distanceTo(this.lmEye) > 0.02 * this.camera.position.distanceTo(this.controls.target)) this.updateLandmarkMatrices();
     this.updateLandmarkAreas();
     this.updateKeyLight();
     // shadows: refreshed when the light, the visible set, explode or the pose changed; while moving only

@@ -15,7 +15,7 @@ import { slug } from '../data/text';
 import type { SObj } from './Engine';
 import { ACCENT, makeRigDepthMaterial, type TissueMaterial } from './materials';
 import { NODE_TEX } from './organic';
-import { JOINT_KEYS, JOINT_NAMES, MOVEMENTS, MUSCLES, type JointId, type MovementDef, type MovementId, type Names } from './motionTable';
+import { JOINT_KEYS, JOINT_NAMES, MOVEMENTS, MUSCLES, reading, type JointId, type MovementDef, type MovementId, type Names } from './motionTable';
 import { RigStore, nodeMotion, type Cluster, type Follower, type RigStatic, type TrackData } from './rigStore';
 import { Skeleton, invert, mul, otherSide, type Mat, type Pose } from './skeleton';
 import { skinPoints, type Binding, type NodeSet } from './soft';
@@ -375,7 +375,7 @@ export class Motion {
 
   state(): MotionState {
     const c = this.clip;
-    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => shown(s, this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0)) : [] };
+    return { clip: c, t: this.t, playing: this.playing && !!c, angles: c ? c.def.show.map((s) => reading(s, this.pose[`${c.side}/${s.dof}`] ?? this.pose[s.dof] ?? 0)) : [] };
   }
 
   /** Share of an arm movement that comes from the shoulder blade, in degrees; null for other clips. */

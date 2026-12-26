@@ -1,7 +1,7 @@
 // The moving skeleton, the baked muscle shapes and the table of movements, checked against each other.
 import fs from 'node:fs';
 const A = await import('../.cache/app.mjs');
-const { Skeleton, TRACKS, MOVEMENTS, MUSCLES, JOINT_GROUPS, JOINT_NAMES, JOINT_KEYS, poseAt, bindVertices, skinPoints, decodeTrack, nodeMotion, POS_Q, MeshoptDecoder } = A;
+const { Skeleton, TRACKS, BLADE, MOVEMENTS, MUSCLES, JOINT_GROUPS, JOINT_NAMES, JOINT_KEYS, poseAt, bindVertices, skinPoints, decodeTrack, nodeMotion, POS_Q, MeshoptDecoder } = A;
 await MeshoptDecoder.ready;
 
 let failed = 0;
@@ -115,6 +115,8 @@ const names = MOVEMENTS.flatMap((m) => [...m.prime, ...m.assist, ...m.anta]);
 check(names.every(known), 'every muscle in the table exists', [...new Set(names.filter((k) => !known(k)))].join(' '));
 check(MOVEMENTS.every((m) => new Set([...m.prime, ...m.assist, ...m.anta]).size === m.prime.length + m.assist.length + m.anta.length), 'no muscle has two roles in one movement', MOVEMENTS.filter((m) => new Set([...m.prime, ...m.assist, ...m.anta]).size !== m.prime.length + m.assist.length + m.anta.length).map((m) => `${m.joint}:${m.movement}`).join(' '));
 check(new Set(MOVEMENTS.map((m) => `${m.joint}:${m.movement}`)).size === MOVEMENTS.length, 'every movement is listed once');
+const [armAt, bladeAt] = json(dir + 'skeleton.json').tables.scap_up_ab;
+check(BLADE.every(([a, v]) => Math.abs(bladeAt[armAt.indexOf(a)] - v) <= 0.5), 'the angle shown for the shoulder blade is the angle by which it turns');
 check(MOVEMENTS.every((m) => TRACKS.some((t) => t.id === m.track)), 'every movement has a track');
 check(MOVEMENTS.every((m) => JOINT_NAMES[m.joint] && JOINT_GROUPS.some((g) => g.joints.includes(m.joint))), 'every joint is listed in the panel');
 check(Object.values(JOINT_KEYS).every((j) => MOVEMENTS.some((m) => m.joint === j)), 'every joint of the atlas has a movement');

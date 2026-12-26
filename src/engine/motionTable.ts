@@ -44,7 +44,7 @@ export interface Readout {
 }
 
 /** The number shown for a joint angle. */
-export function shown(s: Readout, v: number): number {
+export function reading(s: Readout, v: number): number {
   if (!s.as) return v - (s.zero ?? 0);
   let k = 1;
   while (k < s.as.length - 1 && v > s.as[k][0]) k++;
@@ -137,7 +137,7 @@ const N = (la: string, en: string, id: string): Names => ({ la, en, id });
 const deg = (dof: string, zero = 0, tag?: string): Readout => ({ dof, zero, tag });
 
 /** Turn of the shoulder blade against the angle of the arm, as it is in the skeleton (scap_up_ab in skeleton.json). */
-export const BLADE: [number, number][] = [[0, 0], [30, 4], [60, 12], [90, 20], [120, 27], [150, 33], [170, 37]];
+export const BLADE: [number, number][] = [[0, 0], [30, 4], [60, 13], [90, 22], [120, 29], [150, 36], [170, 42]];
 
 /**
  * Activity of the leg muscles over the walking cycle, simplified from the electromyograms in Perry and Burnfield,

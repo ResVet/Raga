@@ -12,6 +12,7 @@
 //   5  the three flat muscles of the belly are flesh up to the linea alba in the source. Their aponeuroses, which
 //      form the sheath of the rectus, get the material of a tendon (and catalog.json says so)
 //   6  tendons that pass over a joint: long edges are split, so that they bend in a curve
+//   7  normals without a length, which are drawn as black dots, are worked out anew
 //
 // A file that has been through this carries `refined` in its extras and is left alone.
 //   npm i --no-save @gltf-transform/core @gltf-transform/extensions meshoptimizer
@@ -60,12 +61,15 @@ function read(node) {
       if (id === undefined) { p.getElement(i, a); at.set(key, id = P.length); P.push([a[0] * S[0] + T[0], a[1] * S[1] + T[1], a[2] * S[2] + T[2]]); }
       w.push(id);
       n.getElement(i, a);
-      N.push(unit([a[0] / S[0], a[1] / S[1], a[2] / S[2]]));
+      N.push(len(a) < 0.5 ? null : unit([a[0] / S[0], a[1] / S[1], a[2] / S[2]]));
       A.push(ao ? ao.getScalar(i) : 1);
     }
     return { pr, w, N, A, I: [...pr.getIndices().getArray()] };
   });
-  return { P, prims };
+  const m = { P, prims, mended: 0 };
+  // a normal without length turns the pixel black
+  if (prims.some((p) => p.N.includes(null))) { const Q = pointNormals(m); for (const p of prims) p.N.forEach((v, i) => { if (!v) { p.N[i] = len(Q[p.w[i]]) > 0.5 ? Q[p.w[i]] : [0, 0, 1]; m.mended++; } }); }
+  return m;
 }
 
 /** Normals of the welded points, each face weighted with its angle there. */
@@ -101,7 +105,8 @@ function split(m, want) {
       if (id < 0) { own.set(k, -1); return -1; }
       const d = sub(m.P[w[j]], m.P[w[i]]), s = [N[i][0] + N[j][0], N[i][1] + N[j][1], N[i][2] + N[j][2]], f = (2 * dot(d, s)) / (dot(d, d) || 1);
       v = w.push(id) - 1;
-      N.push(unit([s[0] * 2 - f * d[0], s[1] * 2 - f * d[1], s[2] * 2 - f * d[2]].map((x, q) => x * 0.5 + s[q] * 0.5)));
+      const v2 = [0, 1, 2].map((q) => 1.5 * s[q] - 0.5 * f * d[q]);
+      N.push(len(v2) > 0.05 ? unit(v2) : N[i]); // at a knife edge the two normals can cancel out
       A.push((A[i] + A[j]) / 2);
       own.set(k, v);
       return v;
@@ -203,7 +208,7 @@ function shade(m, crease = 180) {
     for (const [k, c, n] of faces) {
       const s = [0, 0, 0];
       for (const [, , q, a] of faces) if (dot(n, q) >= least) for (let j = 0; j < 3; j++) s[j] += q[j] * a;
-      const v = unit(s), o = out[k];
+      const v = len(s) > 1e-6 ? unit(s) : n, o = out[k];
       let hit = made.find((x) => x[0] === k && dot(x[1], v) > 0.9998);
       if (!hit) { const x = o.shadeAt.get(id); made.push(hit = [k, v, o.w.length]); o.w.push(id); o.N.push(v); o.A.push(x[0] / x[1]); }
       o.I[c] = hit[2];
@@ -377,7 +382,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const tier of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(TIERS)) {
     const t = TIERS[tier], each = (doc, change) => { for (const node of doc.getRoot().listNodes()) if (node.getMesh()) change(node, node.getName()); };
     const flat = boneTree(await io.read(path.join(models, t.dir, 'skeleton.glb')));
-    const skeleton = await pack(tier, 'skeleton', (doc) => each(doc, (node) => { const m = read(node), n = m.P.length; round(m, t.skeleton); if (m.P.length > n) write(doc, node, m); }));
+    const skeleton = await pack(tier, 'skeleton', (doc) => each(doc, (node) => { const m = read(node), n = m.P.length; round(m, t.skeleton); if (m.P.length > n || m.mended) write(doc, node, m); }));
     const bones = boneTree(skeleton);
     await pack(tier, 'joints', (doc) => each(doc, (node, id) => {
       const m = read(node);
@@ -395,8 +400,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await pack(tier, 'attachments', (doc) => each(doc, (node) => { const m = read(node); drape(m, flat, bones, t.skeleton[0], 3); write(doc, node, m); }));
     await pack(tier, 'muscles', (doc) => each(doc, (node, id) => {
       const flat = APONEUROSIS[id.replace(/-[lr]$/, '')], bends = !BROAD.test(id) && node.getMesh().listPrimitives().some((p) => p.getMaterial().getName() === 'tendon');
-      if (!FACETED.test(id) && !flat && !bends) return;
       const m = read(node);
+      if (!FACETED.test(id) && !flat && !bends && !m.mended) return;
       if (FACETED.test(id)) shade(m, 50);
       if (bends) supple(m, { ultra: 4.5, high: 6.5, lite: 10 }[tier]);
       if (flat) aponeurosis(doc, node, m, flat, { ultra: 2.3, high: 3.4, lite: 5.5 }[tier]);
