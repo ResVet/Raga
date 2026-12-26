@@ -19,6 +19,10 @@ os.makedirs(OUT, exist_ok=True)
 sys.path.insert(0, HERE)
 
 
+# the aponeuroses of the belly wall fold and give way with the flesh they belong to
+SHEATH = r"(external-abdominal-oblique|internal-abdominal-oblique|transversus-abdominis)-muscle"
+
+
 class Pack:
     def __init__(self, name):
         self.idx = {o["id"]: o for o in json.load(open(GEO + name + ".json"))}
@@ -30,7 +34,8 @@ class Pack:
             n, t = pr["nv"], pr["nt"]
             P.append(np.frombuffer(self.b[pr["p"]:pr["p"] + n * 12], np.float32).reshape(-1, 3))
             I.append(np.frombuffer(self.b[pr["i"]:pr["i"] + t * 12], np.uint32).reshape(-1, 3) + o)
-            T.append(np.full(n, pr["mat"] in ("tendon", "ligament", "fascia", "cartilage"), np.uint8))
+            firm = pr["mat"] in ("tendon", "ligament", "fascia", "cartilage") and not re.match(SHEATH, i)
+            T.append(np.full(n, firm, np.uint8))
             o += n
         return np.vstack(P), np.vstack(I).astype(np.uint32), np.concatenate(T)
 
