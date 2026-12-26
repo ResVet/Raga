@@ -10,6 +10,7 @@ import { landmarkKind, landmarkRadius, LANDMARK_COLORS } from './landmarks';
 export { landmarkKind, landmarkRadius, LANDMARK_COLORS, LANDMARK_KINDS, LANDMARK_KIND_LABELS, type LandmarkKind } from './landmarks';
 import type { RigUniforms } from './organic';
 import { alongOf, layerOf, type LayerId } from './layers';
+import { STAMP } from '../stamp';
 import { PostChain } from './post';
 import { makeMicrographTexture, makeBackdropMesh, coverRect } from './backdrop';
 import { Motion, clipsForKey, jointClips } from './motion';
@@ -418,7 +419,7 @@ export class Engine {
     const existing = this.loadingPacks.get(pack);
     if (existing) return existing;
     const folder = this.quality === 'ultra' ? 'ultra/' : this.quality === 'lite' ? 'lite/' : '';
-    const url = `${this.base}models/${folder}${pack}.glb`;
+    const url = `${this.base}models/${folder}${pack}.glb${STAMP}`;
     const p = new Promise<void>((resolve, reject) => {
       this.loader.load(
         url,

@@ -1,4 +1,5 @@
 // Reads the baked motion data (public/motion, written by pipeline/rig/pack.mjs).
+import { STAMP } from '../stamp';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { SkeletonDef } from './skeleton';
 import type { NodeSet } from './soft';
@@ -73,7 +74,7 @@ export class RigStore {
   constructor(private base: string) {}
 
   private async get(name: string) {
-    const r = await fetch(`${this.base}motion/${name}`);
+    const r = await fetch(`${this.base}motion/${name}${STAMP}`);
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     return r;
   }

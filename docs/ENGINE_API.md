@@ -154,6 +154,10 @@ Skin, hair and nails are drawn 1.6 to 1.9 mm nearer to the camera than they are 
 shader), so that a muscle or a vessel that lies just under the skin of the source model does not come through. During
 a movement it is up to 16 mm, since the skin goes along with the bones and does not know how far a muscle swells.
 
+Models, movements and data are asked for with `?v=` and a fingerprint of all of them (`src/stamp.ts`, worked out in
+`vite.config.ts` at build time). A new version of the page therefore never works with old files from the browser cache or the
+service worker.
+
 ## Tier switch
 
 `new Engine(container, { quality, base })` with `quality` omitted means `'ultra'`. Models load from

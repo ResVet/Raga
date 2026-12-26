@@ -1,3 +1,4 @@
+import { STAMP } from '../stamp';
 import type { AttachmentRec, ClinicalCase, ContentEntry, Definition, GroupRec, LandmarkRec, StructureRec } from './types';
 import { JOINT_SITES } from './joints';
 import { CLASSES, PLACES } from './places';
@@ -21,7 +22,7 @@ export interface SearchItem {
 }
 
 const json = async <T,>(url: string): Promise<T> => {
-  const r = await fetch(url);
+  const r = await fetch(url + STAMP);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.json() as Promise<T>;
 };
