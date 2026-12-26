@@ -171,6 +171,7 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     uTintAmt: { value: 0 },
     uRim: { value: new THREE.Vector4(0, 0, 0, 0) },
     uGlow: { value: 0 },
+    uGlass: { value: 0 },
     uAOOn: { value: opts.ao ? 1 : 0 },
     uAOStr: { value: def.ao?.[0] ?? 0.8 },
     uAODir: { value: def.ao?.[1] ?? 0.4 },

@@ -14,3 +14,4 @@ export { BLADE, MOVEMENTS, MUSCLES, JOINT_KEYS, JOINT_GROUPS, JOINT_NAMES } from
 export { placeOf } from '../src/engine/motion';
 export { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 export { answerOnModel } from '../src/quiz/onModel';
+export { PLACES, CLASSES } from '../src/data/places';

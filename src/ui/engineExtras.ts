@@ -2,6 +2,7 @@
 // colours of the landmark areas. Every access is guarded, so the interface simply hides what is missing.
 import * as THREE from 'three';
 import type { Engine } from '../engine/Engine';
+import type { DB } from '../data/db';
 import type { LandmarkRec } from '../data/types';
 import type { Effects, Quality } from './ctx';
 
@@ -49,6 +50,13 @@ export function applyEffects(e: Engine | null, fx: Effects) {
       /* an engine that rejects a switch keeps its own settings */
     }
   }
+}
+
+/** The bones to show with some painted areas: ribs and sternum only stand in front of the shoulder and the arm when none of the areas lies on them. */
+export function bonesFor(db: DB, areas: string[], bones: string[]): string[] {
+  const chest = /rib-|rib$|costal-cartilage|sternum|xiphoid/;
+  if (db.attachments.some((a) => a.bone && chest.test(a.bone) && areas.includes(a.id))) return bones;
+  return bones.filter((b) => !chest.test(b));
 }
 
 // ------------------------------------------------------------------ landmark kinds and colours

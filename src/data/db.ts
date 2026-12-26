@@ -1,6 +1,13 @@
 import type { AttachmentRec, ClinicalCase, ContentEntry, Definition, GroupRec, LandmarkRec, StructureRec } from './types';
 import { JOINT_SITES } from './joints';
+import { CLASSES, PLACES } from './places';
 import { editDistance, norm, slug } from './text';
+
+/** What is lit up for an entry: the thing itself, examples of it, or, if the model has no shape for it, the place where it lies. */
+export interface Showing {
+  ids: string[];
+  as: 'self' | 'examples' | 'place' | 'none';
+}
 
 export interface SearchItem {
   type: 'structure' | 'group' | 'landmark' | 'concept';
@@ -163,9 +170,35 @@ export class DB {
   idsForKey(key: string): string[] {
     const direct = this.byKey.get(key);
     if (direct?.length) return direct.map((s) => s.id);
-    const members = this.groupMembers.get(this.groupByKey.get(key) ?? '');
-    if (members?.length) return members;
+    const members = (this.groupMembers.get(this.groupByKey.get(key) ?? '') ?? []).filter((id) => this.byId.get(id)?.pack !== 'attachments');
+    if (members.length) return members;
     return (JOINT_SITES[key]?.bones ?? []).flatMap((b) => this.byKey.get(b)?.map((s) => s.id) ?? []);
+  }
+
+  /** The meshes to light up when an entry is opened. Never empty for an entry of content.json; the tests see to that. */
+  showing(key: string): Showing {
+    const own = this.idsForKey(key);
+    if (own.length) return { ids: own, as: 'self' };
+    // a muscle that the model has as separate heads
+    const parts = this.partsOf(key).map((s) => s.id);
+    if (parts.length) return { ids: parts, as: 'self' };
+    const kind = CLASSES[key];
+    if (kind) return { ids: this.structures.filter((s) => s.pack === 'skeleton' && kind.test(s.k)).map((s) => s.id), as: 'self' };
+    const all = (keys: string[]) => [...new Set(keys.flatMap((k) => (k === key ? [] : this.idsForKey(k))))];
+    const place = PLACES.get(key);
+    if (place) return { ids: all(place.keys), as: place.self ? 'self' : 'place' };
+    const f = this.content.get(key)?.facts ?? {};
+    const named = (v: unknown) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []).map((n) => (this.content.has(n) || this.byKey.has(n) || this.groupByKey.has(n) ? n : this.keyOf(n))).filter((k): k is string => !!k);
+    const examples = all(named(f.examples));
+    if (examples.length) return { ids: examples, as: 'examples' };
+    // the bone of a landmark, the joint of a ligament, the vessel or nerve that a branch leaves
+    for (const v of [f.bone, f.joint, f.from, f.continues]) {
+      const ids = all(named(v));
+      if (ids.length) return { ids, as: 'place' };
+    }
+    const group = [...this.groups].find(([, g]) => g.la && norm(cleanLatin(g.la)) === norm(this.latin(key)));
+    const ids = group ? all([group[1].k]) : [];
+    return { ids, as: ids.length ? 'self' : 'none' };
   }
 
   /** For a small joint shown by its long bones: the landmark on the joint surface, on the side that is asked for. */
@@ -274,8 +307,10 @@ export class DB {
     }
     for (const [k, list] of this.lmByKey) mk('landmark', k, [...new Set(list.map((l) => l.on))], 'landmark');
     // what is only written about, and joints that stand for the bones that meet there
-    for (const [k, c] of this.content) if (!seen.has('group:' + k) && !this.byKey.has(k) && !this.lmByKey.has(k)) mk('concept', k, this.idsForKey(k), c.kind);
+    for (const [k, c] of this.content) if (!seen.has('group:' + k) && !this.byKey.has(k) && !this.lmByKey.has(k)) mk('concept', k, [], c.kind);
     this.search = items;
+    // now that every name can be looked up
+    for (const it of items) if (it.type === 'concept') it.ids = this.showing(it.key).ids;
   }
 
   find(query: string, limit = 24): SearchItem[] {

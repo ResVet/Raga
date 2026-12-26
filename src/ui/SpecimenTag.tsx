@@ -282,6 +282,7 @@ export function SpecimenTag(p: Props) {
   const boneId = sel.type === 'structure' && isBone ? sel.id : sel.type === 'landmark' ? sel.lm.on : null;
   const boneKey = boneId ? db.byId.get(boneId)?.k : undefined;
   const lmList = boneId ? dedupe((db.lmByBone.get(boneId) ?? []).filter((l) => !l.variant && l.k !== boneKey)) : [];
+  const shown = sel.type === 'concept' ? db.showing(key).as : 'self';
   const kindLine = [lang === 'id' ? kindName.id : kindName.en, sideTxt].filter(Boolean).join(', ');
 
   const renderVal = (k: string, v: unknown): ReactNode => {
@@ -432,20 +433,24 @@ export function SpecimenTag(p: Props) {
         </p>
       )}
       {p.clips.length > 0 && (
-        <div className="tag-motion">
+        <ul className="clip-list" aria-label={t.movements}>
           {p.clips.map((clip) => (
-            <div className="clip-row" key={clip.id}>
-              <button className="btn primary" aria-pressed={p.playingId === clip.id} onClick={() => p.onPlayClip(clip)}>
-                <IconPlay /> {t.playAction}
+            <li key={clip.id}>
+              <button className="clip-row" aria-pressed={p.playingId === clip.id} title={t.playAction} onClick={() => p.onPlayClip(clip)}>
+                <span className="clip-disc" aria-hidden="true">
+                  <IconPlay />
+                </span>
+                <span className="latin clip-name">{clip.label.la}</span>
+                <span className="clip-sub">{lang === 'id' ? clip.label.id : clip.label.en}</span>
               </button>
-              <span className="latin clip-name">{clip.label.la}</span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       {c?.desc && <p className="desc">{bi(c.desc)}</p>}
       {part?.desc && <p className="desc sub">{bi(part.desc)}</p>}
       {!c && english !== latin && <p className="desc sub">{english}</p>}
+      {(shown === 'place' || shown === 'examples') && <p className="shown-note">{shown === 'place' ? t.shownPlace : t.shownExamples}</p>}
       {lmList.length > 0 && (
         <LandmarkGroups items={lmList} activeKey={sel.type === 'landmark' ? sel.lm.k : null} onHover={p.onLandmarkHover} onPick={(lm) => p.onLandmark(lm.k, lm.on)} />
       )}

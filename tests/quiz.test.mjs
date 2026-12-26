@@ -8,7 +8,7 @@ globalThis.localStorage = {
   removeItem: (k) => void store.delete(k),
 };
 
-const { DB, DECKS, JOINT_SITES, answerOnModel, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
+const { CLASSES, DB, DECKS, JOINT_SITES, PLACES, answerOnModel, buildDeck, questionIndex, makeSession, choicesFor, grade, optionText, loadSession, saveSession, tierFor, lowerTier } = await import('../.cache/app.mjs');
 
 const data = (f) => JSON.parse(readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
 const db = new DB('/');
@@ -99,6 +99,18 @@ for (const [key, site] of Object.entries(JOINT_SITES)) {
 const named = [...db.content.values()].filter((c) => c.kind === 'joint' && c.facts?.surfaces);
 const lost = named.filter((c) => !db.idsForKey(c.key).length && !db.partsOf(c.key).length).map((c) => c.key);
 check(!lost.length, `every joint with joint surfaces can be shown on the model ${lost.join(' ')}`);
+
+// ---------------------------------------------------------------- something to look at for every entry
+for (const [key, place] of PLACES) {
+  if (!db.content.has(key)) check(false, `places: no entry ${key}`);
+  if (db.idsForKey(key).length) check(false, `places: the model has a shape for ${key}`);
+  for (const k of place.keys) if (!db.idsForKey(k).length) check(false, `places: nothing in the model is called ${k}`);
+}
+for (const [key, re] of Object.entries(CLASSES)) if (!db.structures.some((s) => s.pack === 'skeleton' && re.test(s.k))) check(false, `places: no bone for ${key}`);
+const blank = [...db.content.keys()].filter((k) => !db.lmByKey.has(k) && !db.showing(k).ids.length);
+check(!blank.length, `every entry lights up something on the model ${blank.join(' ')}`);
+check(db.showing('biceps-femoris-muscle').ids.length === 4 && db.showing('biceps-femoris-muscle').as === 'self', 'a muscle with two heads lights up as a whole');
+check(db.showing('os-longum').as === 'examples' && db.showing('vocal-fold').as === 'place', 'examples and places are told apart');
 
 // ---------------------------------------------------------------- answers shown on the model
 // ends on tendons, on an aponeurosis or on the other side have no area on a bone

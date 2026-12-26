@@ -7,7 +7,7 @@ import type { DB } from '../data/db';
 import { JOINT_SITES } from '../data/joints';
 import type { Question } from '../quiz/decks';
 import type { OnModel } from '../quiz/onModel';
-import { jointRoom } from './engineExtras';
+import { bonesFor, jointRoom } from './engineExtras';
 import { idsInRegion } from './regions';
 
 const FRONT = new THREE.Vector3(0, 0.12, 1);
@@ -336,9 +336,8 @@ export async function showOnModel(engine: Engine, db: DB, q: Question, m: OnMode
   // an origin outside the body part (the latissimus dorsi comes from the spine and the pelvis) needs all the bones
   const part = q.region ? skeletonOf(engine, q) : skeleton;
   const carriers = areas ? db.attachments.filter((a) => a.bone && ids.includes(a.id)).map((a) => a.bone!) : [];
-  // and the ribs only stand in front of the shoulder blade and the arm when nothing is attached to them
-  const chest = /rib-|rib$|costal-cartilage|sternum|xiphoid/;
-  const around = (carriers.every((b) => part.includes(b)) ? part : skeleton).filter((b) => !areas || !chest.test(b) || carriers.some((c) => chest.test(c)));
+  const near = carriers.every((b) => part.includes(b)) ? part : skeleton;
+  const around = areas ? bonesFor(db, ids, near) : near;
   const focus = new Set([...ids, ...(hint ? [] : q.ids), ...(q.type === 'articulates' ? [] : around)]);
   engine.batch(() => {
     for (const id of ids) {

@@ -28,7 +28,7 @@ THREE.Mesh.prototype.raycast = function (this: THREE.Mesh, raycaster: THREE.Rayc
 };
 
 export type Quality = 'ultra' | 'high' | 'lite';
-export type Tint = 'none' | 'hover' | 'select' | 'target' | 'right' | 'wrong' | 'related';
+export type Tint = 'none' | 'hover' | 'select' | 'target' | 'right' | 'wrong' | 'related' | 'outline';
 export type ColorMode = 'real' | 'function';
 export type ClipAxis = 'sagittal' | 'coronal' | 'transverse';
 export interface Effects {
@@ -53,6 +53,7 @@ const TINTS: Record<Exclude<Tint, 'none'>, { color: string; amt: number; rim: nu
   right: { color: '#6ff0c4', amt: 0.16, rim: 1.1, glow: 0.9 },
   wrong: { color: '#ff8a3d', amt: 0.16, rim: 1.1, glow: 0.9 },
   related: { color: '#7b6cff', amt: 0.1, rim: 1.0, glow: 0.7 },
+  outline: { color: '#ff5d8f', amt: 0.3, rim: 0.8, glow: 0 }, // a selected muscle that must not hide what is under it
 };
 const PIN = '#ff5d8f';
 
@@ -672,7 +673,8 @@ export class Engine {
       const ud = m.userData;
       let op = ud.baseOpacity * layerOp;
       if (ghost) op = Math.min(op, 0.1);
-      if (tint && op < 0.5) op = Math.max(op, 0.75);
+      if (o.tint === 'outline') op = Math.min(op, 0.14);
+      else if (tint && op < 0.5) op = Math.max(op, 0.75);
       const transparent = op < 0.995;
       if (m.transparent !== transparent) {
         m.transparent = transparent;
@@ -690,6 +692,7 @@ export class Engine {
       if (this.colorMode === 'function' && ud.kind === 'muscle' && o.rec.fn && FUNCTION_COLORS[o.rec.fn]) m.color.set(FUNCTION_COLORS[o.rec.fn]);
       else m.color.copy(ud.baseColor);
       const org = ud.org;
+      org.uGlass.value = transparent && (ghost || o.tint === 'outline') ? 1 : 0;
       if (tint) {
         org.uTint.value.set(tint.color);
         // selected bones keep the eosin rim but only a faint fill, so landmark decals stay readable
@@ -1222,6 +1225,7 @@ export class Engine {
   faceOn(ids: Iterable<string>, solid?: (id: string) => boolean): THREE.Vector3 | null {
     const target = new Set(ids);
     const spots: { p: THREE.Vector3; n: THREE.Vector3; size: number }[] = [];
+    const ofKind = new Map<string, typeof spots>();
     const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     for (const id of target)
       for (const mesh of this.objects.get(id)?.meshes ?? []) {
@@ -1248,10 +1252,17 @@ export class Engine {
           if (spot.size > 0) {
             spot.n.normalize();
             spots.push(spot);
+            const kind = this.objects.get(id)!.mats[0]?.userData.kind as string;
+            (ofKind.get(kind) ?? ofKind.set(kind, []).get(kind)!).push(spot);
           }
         }
       }
     if (!spots.length) return null;
+    // a wide origin counts no more than the small insertion that belongs to it
+    for (const list of ofKind.values()) {
+      const sum = list.reduce((s, x) => s + x.size, 0);
+      for (const x of list) x.size /= sum;
+    }
     const all = spots.reduce((s, x) => s + x.size, 0);
     const mean = spots.reduce((s, x) => s.addScaledVector(x.n, x.size / all), new THREE.Vector3());
     const one = mean.length() > 0.35; // otherwise they look in different directions
@@ -1268,7 +1279,9 @@ export class Engine {
         const e = THREE.MathUtils.clamp(tilt + THREE.MathUtils.degToRad(lift), -0.8, 0.8);
         const dir = level.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(turn)).multiplyScalar(Math.cos(e)).setY(Math.sin(e));
         const open = this.inTheOpen(target, dir, solid);
-        const seen = spots.reduce((s, x) => { const face = x.n.dot(dir); return face > 0.05 && open(x.p) ? s + (face * x.size) / all : s; }, 0) * share * (1 - 0.55 * Math.abs(Math.sin(e)));
+        const parts = [...ofKind.values()].map((list) => list.reduce((s, x) => { const face = x.n.dot(dir); return face > 0.05 && open(x.p) ? s + face * x.size : s; }, 0));
+        // a side that shows some of the origin and some of the insertion is better than all of one
+        const seen = (parts.reduce((s, x) => s + x, 0) / parts.length + Math.min(...parts)) * share * (1 - 0.55 * Math.abs(Math.sin(e)));
         if (seen > most + 1e-3) {
           most = seen;
           best = dir;

@@ -122,6 +122,7 @@ export interface OrganicUniforms extends RigUniforms {
   uTintAmt: U<number>;
   uRim: U<THREE.Vector4>; // rim colour (linear) and strength
   uGlow: U<number>; // bloom amount of the rim, written to alpha
+  uGlass: U<number>; // 1: a faded structure is clear where it is looked at face on and shows its outline, like glass
   uAOOn: U<number>;
   uAOStr: U<number>; // baked AO on ambient light
   uAODir: U<number>; // baked AO on direct diffuse
@@ -200,7 +201,7 @@ varying float vAO;
 varying float vStrain;
 uniform float uOrgScale; uniform float uOrgVar; uniform float uOrgBump; uniform float uOrgStretch; uniform float uOrgFine;
 uniform vec3 uFiberDir; uniform float uMicro; uniform float uMicroAmt; uniform float uMicroBump;
-uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow;
+uniform vec3 uCutColor; uniform float uOpen; uniform vec3 uTint; uniform float uTintAmt; uniform vec4 uRim; uniform float uGlow; uniform float uGlass;
 uniform float uAOOn; uniform float uAOStr; uniform float uAODir; uniform vec4 uSSS; uniform float uSSSWrap;
 uniform float uContract; uniform float uStretch; uniform vec3 uEosin; uniform vec3 uViolet; uniform float uFire;
 varying vec3 vOrgN;
@@ -299,6 +300,7 @@ float org_field(vec3 p, out float micro){
     totalEmissiveRadiance += uRim.rgb * ((uLmBits != 0 ? 0.0 : 0.05) + rimFres * 1.25) * uRim.w;
     ragaGlow = uGlow * rimFres * 0.7;
   }
+  if (uGlass > 0.0) diffuseColor.a = mix(diffuseColor.a * 0.4, min(0.9, diffuseColor.a * 4.0), rimFres);
   totalEmissiveRadiance += lmEmit;
   ragaGlow = max(ragaGlow, lmGlow);
   if (work > 0.0) {

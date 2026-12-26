@@ -22,7 +22,7 @@ import { SettingsDialog } from './ui/Settings';
 import { Mark } from './ui/icons';
 import { regionBoxes, inRegion } from './ui/regions';
 import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
-import { applyEffects, jointRoom, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
+import { applyEffects, bonesFor, jointRoom, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
 import { clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
 import type { JointId } from './engine/motionTable';
 import { COMPACT_QUERY, LOW_QUERY, useMedia } from './ui/hooks';
@@ -346,8 +346,10 @@ export default function App() {
 
   // clips the selected muscle or joint can play
   const selClips = useMemo((): MotionClip[] => {
-    if (!db || sel?.type !== 'structure') return [];
-    const rec = db.byId.get(sel.id);
+    if (!db || !sel || sel.type === 'landmark') return [];
+    // a muscle with several heads or a joint of several bones is picked as a whole
+    const rec = db.byId.get(sel.type === 'structure' ? sel.id : sel.ids[0]);
+    if (sel.type === 'concept') return clipsForKey(db, sel.key, rec?.side ?? 'r').slice(0, 4);
     if (!rec || (rec.pack !== 'muscles' && rec.pack !== 'joints')) return [];
     const key = rec.pack === 'muscles' ? muscleKeyOf(rec) : db.parentConcept(rec) ?? rec.k;
     let list = clipsForKey(db, key, rec.side ?? 'r');
@@ -368,6 +370,25 @@ export default function App() {
 
   // ------------------------------------------------------------------ push atlas state into the engine
   const inAtlas = mode === 'atlas' || mode === 'motion';
+  /** The painted origins and insertions to show: those of the selected muscle, or all on the selected bone. */
+  const areas = useMemo(() => {
+    if (!db || !attachOn) return [];
+    if (sel?.type === 'structure') {
+      const rec = db.byId.get(sel.id);
+      if (rec?.pack === 'skeleton') return (db.attByBone.get(rec.id) ?? []).map((a) => a.id);
+      if (rec?.pack !== 'muscles') return [];
+      const keys = new Set([muscleKeyOf(rec), rec.k, ...siblingsOf(rec).map((id) => db.byId.get(id)!.k)]);
+      return db.attachmentsOf(keys, rec.side ?? 'r').map((a) => a.id);
+    }
+    if (sel?.type === 'concept') {
+      // a whole muscle picked through the search: all its heads
+      const recs = sel.ids.map((id) => db.byId.get(id)!).filter((r) => r?.pack === 'muscles');
+      if (recs.length) return db.attachmentsOf([sel.key, ...recs.map((r) => r.k)], recs[0].side ?? 'r').map((a) => a.id);
+      return sel.ids.flatMap((id) => (db.byId.get(id)?.pack === 'skeleton' ? (db.attByBone.get(id) ?? []).map((a) => a.id) : []));
+    }
+    return [];
+  }, [db, attachOn, sel, muscleKeyOf, siblingsOf]);
+
   useEffect(() => {
     if (!engine || !db || !boot.done || !inAtlas) return;
     engine.batch(() => {
@@ -380,7 +401,11 @@ export default function App() {
       engine.setColorMode(atlas.colorMode);
       engine.setClip(atlas.clip);
       engine.setHidden(hidden);
-      engine.setIsolate(working ?? isolate);
+      // a muscle lies over its own origin and insertion: while these are shown it is only an outline on the bones
+      const bare = areas.length > 0 && !loadedClip;
+      const ground = bare ? [...areas, ...bonesFor(db, areas, [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id))] : [];
+      if (bare) engine.setLayer('skeleton', true);
+      engine.setIsolate(bare ? new Set([...ground, ...selIds]) : (working ?? isolate));
       if (atlas.region && atlas.region !== 'body') {
         const def = REGIONS.find((r) => r.id === atlas.region)!;
         engine.setRegion(regionBoxes(engine, atlas.region), def.path ?? null);
@@ -389,10 +414,12 @@ export default function App() {
       if (sel?.type === 'structure') {
         for (const id of selIds) tints.set(id, id === sel.id ? 'select' : 'related');
       } else if (sel?.type === 'concept') {
-        for (const id of sel.ids) tints.set(id, 'select');
+        const tint: Tint = db.showing(sel.key).as === 'place' ? 'related' : 'select';
+        for (const id of sel.ids) tints.set(id, tint);
       }
+      if (bare) for (const id of selIds) if (db.byId.get(id)?.pack === 'muscles') tints.set(id, 'outline');
       engine.setTint(tints);
-      const focus = new Set<string>(selIds);
+      const focus = new Set<string>(bare ? [...ground, ...selIds] : selIds);
       engine.setXray(atlas.xray && focus.size > 0, focus);
       let lms: LandmarkRec[] = [];
       let hl: string | null = null;
@@ -404,27 +431,18 @@ export default function App() {
       engine.setLandmarks(lms, hl);
       setLandmarkAreas(engine, lms, hl);
       lmShown.current = { list: lms, hl };
-      let att: string[] = [];
-      if (attachOn && sel?.type === 'structure') {
-        const rec = db.byId.get(sel.id)!;
-        if (rec.pack === 'skeleton') att = (db.attByBone.get(rec.id) ?? []).map((a) => a.id);
-        else if (rec.pack === 'muscles') {
-          const mk = muscleKeyOf(rec);
-          const keys = new Set([mk, rec.k, ...siblingsOf(rec).map((id) => db.byId.get(id)!.k)]);
-          att = db.attachmentsOf(keys, rec.side ?? 'r').map((a) => a.id);
-        }
-      } else if (attachOn && sel?.type === 'concept' && sel.ids.length) {
-        // a whole muscle picked through the search: all its heads
-        const recs = sel.ids.map((id) => db.byId.get(id)!).filter((r) => r?.pack === 'muscles');
-        if (recs.length) att = db.attachmentsOf([sel.key, ...recs.map((r) => r.k)], recs[0].side ?? 'r').map((a) => a.id);
-      }
-      engine.setAttachments(att);
+      engine.setAttachments(areas);
     });
     engine.setExplode(loadedClip ? 0 : atlas.explode);
-  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, attachOn, muscleKeyOf, siblingsOf, loadedClip]);
+  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, areas, loadedClip]);
 
   useEffect(() => {
-    if (attachOn) ensurePacks(['attachments']);
+    if (!attachOn) return;
+    ensurePacks(['attachments']).catch(() => {
+      setAttachOn(false);
+      toast(t.layerFailed);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachOn, ensurePacks]);
 
   // the engine centres the specimen in the area the glass leaves free
@@ -572,6 +590,34 @@ export default function App() {
     setAtlas((a) => ({ ...a, xray: false }));
   }, [sel]);
 
+  /** Goes on once some of the structures are on the stage; a layer that was just switched on takes a moment. */
+  const whenShown = (ids: string[], then: () => void) => {
+    let tries = 0;
+    const look = () => {
+      if (++tries > 80 || ids.some((id) => engine?.objects.get(id)?.root.visible)) then();
+      else window.setTimeout(look, 30);
+    };
+    window.setTimeout(look, 60);
+  };
+
+  // origins and insertions were asked for: the camera turns to the side on which they are seen best
+  const toAreas = useRef(false);
+  useEffect(() => {
+    if (!engine || !areas.length || !toAreas.current) return;
+    toAreas.current = false;
+    if (sel?.type === 'structure' && db?.byId.get(sel.id)?.pack === 'skeleton') return;
+    whenShown(areas, () => {
+      const box = new THREE.Box3();
+      for (const id of [...areas, ...selIds]) {
+        const o = engine.objects.get(id);
+        if (o) box.union(o.box);
+      }
+      const dir = engine.faceOn(areas, (id) => engine.objects.get(id)?.layer === 'skeleton');
+      if (!box.isEmpty()) engine.frameBox(box, { dir: dir ?? undefined, pad: compact ? 1.12 : 1.25 });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areas]);
+
   /** Flies to a landmark. Where other bones stand in the way its own bone is shown alone. */
   const goLandmark = (lm: LandmarkRec, dist: number, outwards = false) => {
     if (!engine) return;
@@ -591,7 +637,7 @@ export default function App() {
     const dir = site ? new THREE.Vector3(...site.from) : engine.bestSide(ids);
     // a deep nerve or vessel under the muscles: what lies over it is faded until something else is chosen
     const view = dir ?? engine.camera.position.clone().sub(engine.controls.target);
-    if (!loadedClip && !isolate && engine.visibleShare(ids, view) < 0.2)
+    if (!loadedClip && !isolate && ids.some((id) => engine.objects.get(id)?.root.visible) && engine.visibleShare(ids, view) < 0.2)
       setAtlas((a) => {
         if (a.xray) return a;
         through.current = true;
@@ -625,8 +671,9 @@ export default function App() {
       return;
     }
     const recs = it.ids.map((id) => db.byId.get(id)!).filter(Boolean);
+    // one side of what is paired; the skull or the mediastinum stays whole
     const right = recs.filter((r) => r.side === 'r');
-    const chosen = right.length ? right : recs.filter((r) => r.side === null).length ? recs.filter((r) => r.side === null) : recs;
+    const chosen = right.length && recs.every((r) => r.side) ? right : recs;
     for (const r of chosen.slice(0, 1)) await showLayerFor(r);
     await ensurePacks([...new Set(chosen.map((r) => r.pack))]);
     const layers = new Set(chosen.map((r) => layerOf(r)).filter((l) => l !== 'attachments') as LayerId[]);
@@ -636,7 +683,7 @@ export default function App() {
     if (it.type === 'structure' && ids.length === 1) setSel({ type: 'structure', id: ids[0] });
     else setSel({ type: 'concept', key: it.key, ids });
     setSheet('half');
-    window.setTimeout(() => flyToIds(ids, compact ? 1.25 : 1.7, it.key), 60);
+    whenShown(ids, () => flyToIds(ids, compact ? 1.25 : 1.7, it.key));
   };
 
   const onKey = (key: string) => {
@@ -665,7 +712,7 @@ export default function App() {
       .then(() => {
         setSel({ type: 'structure', id });
         setSheet('half');
-        window.setTimeout(() => flyToIds([id], compact ? 1.25 : 1.7), 60);
+        whenShown([id], () => flyToIds([id], compact ? 1.25 : 1.7));
       })
       .catch(() => toast(t.layerFailed));
   };
@@ -932,7 +979,10 @@ export default function App() {
       from={cameFrom(trail[trail.length - 1])}
       onBack={goBack}
       attachOn={attachOn}
-      onToggleAttach={() => setAttachOn((v) => !v)}
+      onToggleAttach={() => {
+        toAreas.current = !attachOn;
+        setAttachOn(!attachOn);
+      }}
       onQuiz={(k) => {
         setQuizFocus(k);
         setMode('quiz');
