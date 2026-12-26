@@ -155,6 +155,9 @@ export function clipsForKey(db: DB, key: string, side: Half): MotionClip[] {
   return out;
 }
 
+/** The bones that are shown with a movement: all of them, or those of the larynx alone. */
+export const bonesOf = (clip: MotionClip, bones: string[]) => (clip.def.bones ? bones.filter((id) => clip.def.bones!.test(id)) : bones);
+
 /** Every movement, joint by joint, with the muscles that make it and those that give way. */
 export function jointClips(db: DB, side: Half): MotionClip[] {
   return MOVEMENTS.map((def) => build(db, def, side));
@@ -197,6 +200,8 @@ export interface MotionHost {
   /** folder of the app, for public/motion */
   base: string;
   attachBoneMap(): Map<string, string>;
+  visibleShare(ids: Iterable<string>, dir: THREE.Vector3, solid?: (id: string) => boolean, samples?: number): number;
+  covers(ids: Iterable<string>, dir: THREE.Vector3, samples?: number): string[][];
   invalidate(): void;
   setMotionActive(on: boolean): void;
   onPose(): void;
@@ -399,8 +404,12 @@ export class Motion {
     return () => this.tickL.delete(cb);
   }
 
-  /** Where to look from, and at what: the prime movers and the bones they move, along the whole movement. */
-  view(clip: MotionClip): { box: THREE.Box3; dir: THREE.Vector3 } | null {
+  /**
+   * Where to look from, and at what: the prime movers and the bones they move, along the whole movement.
+   * `fade` are the structures that lie over the prime movers in that view. They should be drawn as glass, or
+   * nobody sees the rectus abdominis under the obliques or the lateral pterygoid behind the jaw.
+   */
+  view(clip: MotionClip): { box: THREE.Box3; dir: THREE.Vector3; fade: string[] } | null {
     const st = this.st, skel = this.skel;
     if (!st || !skel) return null;
     const box = new THREE.Box3();
@@ -428,8 +437,45 @@ export class Motion {
         if (this.lever(clip, seg)) add(bone, m);
       }
     }
+    if (box.isEmpty()) return null;
     const v = clip.def.view;
-    return box.isEmpty() ? null : { box, dir: new THREE.Vector3(clip.side === 'l' ? -v[0] : v[0], v[1], v[2]).normalize() };
+    const dir = new THREE.Vector3(clip.side === 'l' ? -v[0] : v[0], v[1], v[2]).normalize();
+    let best = dir;
+    // the movement of a joint has a view of its own; a single muscle may lie on the other side of the bones
+    if (clip.id.startsWith('m:')) {
+      const bone = (id: string) => this.host.objects.get(id)?.layer === 'skeleton';
+      const first = this.host.visibleShare(clip.muscles, dir, bone, 40);
+      if (first < 0.55) {
+        const up = new THREE.Vector3(0, 1, 0);
+        const flat = dir.clone().setY(0);
+        if (flat.length() < 0.2) flat.set(0, 0, 1);
+        flat.normalize();
+        let most = first + 0.12;
+        for (const turn of [0, 40, -40, 80, -80, 120, -120, 180])
+          for (const lift of [0.12, 0.55, -0.55]) {
+            const d = flat.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(turn)).multiplyScalar(Math.cos(lift)).setY(Math.sin(lift));
+            const s = this.host.visibleShare(clip.muscles, d, bone, 40) * (lift === 0.12 ? 1 : 0.8) * (1 - Math.abs(turn) * 0.0006);
+            // a glimpse of it from an odd side helps nobody
+            if (s > Math.max(most, 0.42)) {
+              most = s;
+              best = d;
+            }
+          }
+      }
+    }
+    // what covers most of the muscles is faded first, until enough of them can be seen
+    let covers = this.host.covers(clip.muscles, best, 70);
+    const all = covers.length;
+    const fade: string[] = [];
+    while (all && fade.length < 24 && covers.filter((c) => !c.length).length < 0.55 * all) {
+      const count = new Map<string, number>();
+      for (const c of covers) for (const id of c) count.set(id, (count.get(id) ?? 0) + 1);
+      const [id, n] = [...count].reduce((a, b) => (b[1] > a[1] ? b : a));
+      if (n < 0.03 * all) break;
+      fade.push(id);
+      covers = covers.map((c) => c.filter((x) => x !== id));
+    }
+    return { box, dir: best, fade };
   }
 
   /** Bones that should stay in the picture: the segment next to the joint, not the whole limb. */

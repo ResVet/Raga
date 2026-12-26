@@ -63,6 +63,8 @@ export interface MovementDef {
   prime: string[];
   assist: string[];
   anta: string[];
+  /** the only bones to show; without this all of them are. The spine and the jaw would hide the larynx. */
+  bones?: RegExp;
   /** direction from which the movement is best seen (right side; mirrored for the left) */
   view: [number, number, number];
   name: Names;
@@ -133,6 +135,8 @@ const DIGASTRIC = ['anterior-belly-of-digastric-muscle', 'posterior-belly-of-dig
 const INFRAHYOID = ['sternohyoid-muscle', 'sternothyroid-muscle', 'omohyoid-muscle'];
 const CT = ['straight-part-of-cricothyroid-muscle', 'oblique-part-of-cricothyroid-muscle'];
 const TAR = ['external-part-of-thyro-arytenoid-muscle', 'thyro-epiglottic-part-of-thyro-arytenoid-muscle'];
+
+const LARYNX = /^(thyroid|cricoid|arytenoid|corniculate)-cartilage(-[lr])?$/;
 
 const N = (la: string, en: string, id: string): Names => ({ la, en, id });
 const deg = (dof: string, zero = 0, tag?: string): Readout => ({ dof, zero, tag });
@@ -323,11 +327,11 @@ export const MOVEMENTS: MovementDef[] = [
     prime: ['internal-intercostal-muscles', RA, EO, IO, TA], assist: ['innermost-intercostal-muscles', 'transversus-thoracis-muscle'], anta: ['diaphragm', 'external-intercostal-muscles'], name: N('Exspiratio', 'Forced breathing out', 'Ekspirasi paksa') },
 
   // ---------------------------------------------------------------- larynx
-  { joint: 'larynx', movement: 'vocal-abduction', track: 'la-abd', from: 0, to: 26, show: [deg('lar.abd')], view: [-0.25, 0.75, -1], both: true,
+  { joint: 'larynx', movement: 'vocal-abduction', track: 'la-abd', from: 0, to: 26, show: [deg('lar.abd')], view: [-0.25, 0.75, -1], both: true, bones: LARYNX,
     prime: ['posterior-crico-arytenoid-muscle'], assist: [], anta: ['lateral-crico-arytenoid-muscle', 'transverse-arytenoid-muscle'], name: N('Abductio plicarum vocalium', 'Opening the glottis', 'Membuka glotis') },
-  { joint: 'larynx', movement: 'vocal-adduction', track: 'la-abd', from: 14, to: -12, show: [deg('lar.abd')], view: [-0.25, 0.75, -1], both: true,
+  { joint: 'larynx', movement: 'vocal-adduction', track: 'la-abd', from: 14, to: -12, show: [deg('lar.abd')], view: [-0.25, 0.75, -1], both: true, bones: LARYNX,
     prime: ['lateral-crico-arytenoid-muscle', 'transverse-arytenoid-muscle'], assist: ['ary-epiglottic-part-of-oblique-arytenoid-muscle', ...TAR], anta: ['posterior-crico-arytenoid-muscle'], name: N('Adductio plicarum vocalium', 'Closing the glottis', 'Menutup glotis') },
-  { joint: 'larynx', movement: 'vocal-tension', track: 'la-tilt', from: 0, to: 12, show: [deg('lar.tilt')], view: [-1, 0.1, 0.8], both: true,
+  { joint: 'larynx', movement: 'vocal-tension', track: 'la-tilt', from: 0, to: 12, show: [deg('lar.tilt')], view: [-1, 0.1, 0.8], both: true, bones: LARYNX,
     prime: CT, assist: [], anta: TAR, name: N('Tensio plicarum vocalium', 'Tensing the vocal folds', 'Menegangkan plika vokalis') },
   { joint: 'larynx', movement: 'swallowing', track: 'la-swallow', from: 0, to: 1, show: [{ dof: 'swallow', unit: '%' }], view: [-1, 0.05, 0.7], both: true, seconds: 2.4,
     prime: ['mylohyoid-muscle', ...DIGASTRIC, 'stylohyoid-muscle', 'geniohyoid-muscle', 'thyrohyoid-muscle'], assist: ['stylopharyngeus-muscle', 'palatopharyngeus-muscle'], anta: INFRAHYOID, name: N('Elevatio laryngis', 'Swallowing', 'Menelan') },

@@ -32,7 +32,7 @@
   --glass-tint: rgba(23, 19, 54, 0.62);
   --glass-filter: blur(22px) saturate(165%);
   --glass-fallback: rgba(23, 19, 54, 0.86);
-  --glass-solid: rgba(23, 19, 54, 0.95);
+  --glass-solid: rgb(23, 19, 54);
   --glass-edge: rgba(255, 255, 255, 0.16);
   --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.22);
   --glass-low: inset 0 -1px 0 rgba(4, 2, 20, 0.35);
@@ -3367,6 +3367,21 @@ tbody th {
 .doc-foot {
   margin-top: 26px;
 }
+.decks tbody th {
+  padding-left: 46px;
+  text-indent: -46px;
+}
+.decks .code {
+  width: 46px;
+  text-indent: 0;
+}
+/* on a phone the name of the practical needs the room; what is new follows from the other numbers */
+@media (max-width: 520px) {
+  .decks th:nth-child(4),
+  .decks td:nth-child(4) {
+    display: none;
+  }
+}
 
 /* ---------------------------------------------------------------- settings dialog */
 .dialog {
@@ -3804,6 +3819,8 @@ tbody th {
     left: max(var(--gutter), env(safe-area-inset-left));
     right: max(var(--gutter), env(safe-area-inset-right));
     border-radius: var(--r-panel);
+    /* it lies on the header, whose words would shine through */
+    background: var(--glass-fill), var(--glass-solid);
   }
   .search.overlay {
     max-width: none;
@@ -4122,15 +4139,22 @@ tbody th {
 /* a tablet held upright: the phone's layout, without stretching it over the whole width */
 @media (min-width: 640px) and (max-width: 880px) and (min-height: 521px) {
   .sheet {
-    max-width: 640px;
+    max-width: 736px;
     margin-inline: auto;
   }
   .tray-dock-inner,
   .motion-bar {
-    max-width: 640px;
+    max-width: 736px;
   }
+  /* all twelve instruments fit from 740 px on */
   .tray-scroll {
-    justify-content: center;
+    justify-content: safe center;
+  }
+  .inst {
+    width: clamp(54px, 7.1vw, 57px);
+  }
+  .inst-label {
+    font-size: 11px;
   }
   .app[data-clip] {
     --dock: 142px;

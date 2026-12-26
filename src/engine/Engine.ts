@@ -129,6 +129,7 @@ export class Engine {
   private isolate: Set<string> | null = null;
   private side: 'both' | 'l' | 'r' = 'both';
   private xray = false;
+  private glass = 0.1;
   private focusSet: Set<string> | null = null;
   private attachmentsShown = new Set<string>();
   private colorMode: ColorMode = 'real';
@@ -291,6 +292,8 @@ export class Engine {
       objects: this.objects,
       base: opts.base,
       attachBoneMap: () => this.attachBone,
+      visibleShare: (ids, dir, solid, samples) => this.visibleShare(ids, dir, solid, samples),
+      covers: (ids, dir, samples) => this.covers(ids, dir, samples),
       invalidate: () => this.invalidate(),
       setMotionActive: (on) => this.setMotionActive(on),
       onPose: () => {
@@ -547,9 +550,10 @@ export class Engine {
     this.applyAll();
   }
 
-  /** X-ray: everything outside `focus` becomes a faint ghost. */
-  setXray(on: boolean, focus?: Iterable<string> | null) {
+  /** X-ray: everything outside `focus` becomes glass, `body` of it. Few structures can be thicker glass than a whole body. */
+  setXray(on: boolean, focus?: Iterable<string> | null, body = 0.1) {
     this.xray = on;
+    this.glass = body;
     this.focusSet = focus ? new Set(focus) : null;
     this.applyAll();
   }
@@ -672,7 +676,8 @@ export class Engine {
     o.mats.forEach((m, i) => {
       const ud = m.userData;
       let op = ud.baseOpacity * layerOp;
-      if (ghost) op = Math.min(op, 0.1);
+      // the wide tendons of the belly wall would still veil the rectus abdominis
+      if (ghost) op = Math.min(op, ud.kind === 'tendon' && this.glass > 0.1 ? 0.1 : this.glass);
       if (o.tint === 'outline') op = Math.min(op, 0.14);
       else if (tint && op < 0.5) op = Math.max(op, 0.75);
       const transparent = op < 0.995;
@@ -692,7 +697,7 @@ export class Engine {
       if (this.colorMode === 'function' && ud.kind === 'muscle' && o.rec.fn && FUNCTION_COLORS[o.rec.fn]) m.color.set(FUNCTION_COLORS[o.rec.fn]);
       else m.color.copy(ud.baseColor);
       const org = ud.org;
-      org.uGlass.value = transparent && (ghost || o.tint === 'outline') ? 1 : 0;
+      org.uGlass.value = transparent && (ghost || o.tint === 'outline') ? (op > 0.2 ? 0.85 : 0.4) : 0;
       if (tint) {
         org.uTint.value.set(tint.color);
         // selected bones keep the eosin rim but only a faint fill, so landmark decals stay readable
@@ -1177,14 +1182,39 @@ export class Engine {
    */
   visibleShare(ids: Iterable<string>, dir: THREE.Vector3, solid?: (id: string) => boolean, samples = 30): number {
     const target = new Set(ids);
+    const pts = this.pointsOn(target, samples);
+    if (!pts.length) return 0;
+    const open = this.inTheOpen(target, dir, solid);
+    return pts.filter(open).length / pts.length;
+  }
+
+  /** For points spread over some structures: the visible structures that stand in front of each, seen from `dir`. */
+  covers(ids: Iterable<string>, dir: THREE.Vector3, samples = 60): string[][] {
+    const target = new Set(ids);
+    const d = dir.clone().normalize();
+    const back = d.clone().negate();
+    const reach = 4;
+    const others = this.getPickables().filter((m) => !target.has(m.userData.sid as string));
+    return this.pointsOn(target, samples).map((p) => {
+      (this.raycaster as any).firstHitOnly = true;
+      this.raycaster.near = 0;
+      this.raycaster.far = reach - 0.003;
+      this.raycaster.set(this._v.copy(p).addScaledVector(d, reach), back);
+      const hits = new Set(this.raycaster.intersectObjects(others, false).map((h) => h.object.userData.sid as string));
+      this.raycaster.far = Infinity;
+      return [...hits];
+    });
+  }
+
+  /** Points on the surfaces of the visible ones among some structures. */
+  private pointsOn(ids: Set<string>, samples: number): THREE.Vector3[] {
     const meshes: THREE.Mesh[] = [];
-    for (const id of target) {
+    for (const id of ids) {
       const o = this.objects.get(id);
       if (o && o.root.visible) meshes.push(...o.meshes);
     }
-    if (!meshes.length) return 0;
     const pts: THREE.Vector3[] = [];
-    const per = Math.max(2, Math.ceil(samples / meshes.length));
+    const per = Math.max(2, Math.ceil(samples / Math.max(1, meshes.length)));
     for (const m of meshes) {
       const pos = (m.geometry as THREE.BufferGeometry).getAttribute('position');
       if (!pos) continue;
@@ -1192,9 +1222,7 @@ export class Engine {
       const step = Math.max(1, Math.floor(pos.count / per));
       for (let i = step >> 1; i < pos.count && pts.length < samples * 2; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
     }
-    if (!pts.length) return 0;
-    const open = this.inTheOpen(target, dir, solid);
-    return pts.filter(open).length / pts.length;
+    return pts;
   }
 
   /** A test for points on some structures: is nothing in front of them, seen from `dir`? */

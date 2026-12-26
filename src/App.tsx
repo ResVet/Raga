@@ -23,7 +23,7 @@ import { Mark } from './ui/icons';
 import { regionBoxes, inRegion } from './ui/regions';
 import { applyBackdrop, backdropCanvas, micrographSize } from './ui/micrograph';
 import { applyEffects, bonesFor, jointRoom, onContextLost, setLandmarkAreas, supportsEffects, tierEffects } from './ui/engineExtras';
-import { clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
+import { bonesOf, clipsForKey, jointClips as clipsOfJoints, type MotionClip } from './engine/motion';
 import type { JointId } from './engine/motionTable';
 import { COMPACT_QUERY, LOW_QUERY, useMedia } from './ui/hooks';
 
@@ -97,6 +97,7 @@ export default function App() {
   const [isolate, setIsolate] = useState<string[] | null>(null);
   const [undo, setUndo] = useState<{ hidden: string[]; isolate: string[] | null; region: RegionId | null }[]>([]);
   const [attachOn, setAttachOn] = useState(false);
+  const [glass, setGlass] = useState<string[]>([]); // what lies over the muscles of the running movement
   const [sheet, setSheet] = useState<SheetH>('peek');
   const [regionsOpen, setRegionsOpen] = useState(false);
   const [hover, setHover] = useState<{ x: number; y: number; label: string; sub?: string } | null>(null);
@@ -364,7 +365,7 @@ export default function App() {
   const working = useMemo(() => {
     if (!loadedClip || !onlyWorking || !db) return null;
     const ids = new Set([...loadedClip.muscles, ...loadedClip.assist, ...loadedClip.stretch]);
-    for (const r of db.structures) if (r.pack === 'skeleton' || r.pack === 'joints') ids.add(r.id);
+    for (const id of bonesOf(loadedClip, db.structures.filter((r) => r.pack === 'skeleton' || r.pack === 'joints').map((r) => r.id))) ids.add(id);
     return ids;
   }, [loadedClip, onlyWorking, db]);
 
@@ -419,8 +420,14 @@ export default function App() {
       }
       if (bare) for (const id of selIds) if (db.byId.get(id)?.pack === 'muscles') tints.set(id, 'outline');
       engine.setTint(tints);
+      // the muscles that work are seen through what lies over them
+      const veil = !!loadedClip && onlyWorking && glass.length > 0 && !atlas.xray;
       const focus = new Set<string>(bare ? [...ground, ...selIds] : selIds);
-      engine.setXray(atlas.xray && focus.size > 0, focus);
+      if (veil) {
+        for (const id of engine.objects.keys()) focus.add(id);
+        for (const id of glass) focus.delete(id);
+      }
+      engine.setXray((veil || atlas.xray) && focus.size > 0, focus, veil ? 0.3 : 0.1);
       let lms: LandmarkRec[] = [];
       let hl: string | null = null;
       if (sel?.type === 'structure' && db.byId.get(sel.id)?.pack === 'skeleton') lms = (db.lmByBone.get(sel.id) ?? []).filter((l) => !l.variant && l.k !== db.byId.get(sel.id)!.k);
@@ -434,7 +441,7 @@ export default function App() {
       engine.setAttachments(areas);
     });
     engine.setExplode(loadedClip ? 0 : atlas.explode);
-  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, areas, loadedClip]);
+  }, [engine, db, boot.done, inAtlas, atlas, hidden, isolate, working, sel, selIds, areas, loadedClip, onlyWorking, glass]);
 
   useEffect(() => {
     if (!attachOn) return;
@@ -881,8 +888,12 @@ export default function App() {
       setLoadedClip(clip);
       setMotionJoint(clip.joint);
       if (compact) setSheet('peek');
-      const v = player.view(clip);
-      if (v) window.setTimeout(() => run === clipRun.current && engine.frameBox(v.box, { dir: v.dir, pad: 1.02 }), 60);
+      whenShown(clip.muscles, () => {
+        const v = run === clipRun.current ? player.view(clip) : null;
+        if (!v) return;
+        setGlass(v.fade);
+        engine.frameBox(v.box, { dir: v.dir, pad: 1.02 });
+      });
     } catch {
       if (run === clipRun.current) toast(t.layerFailed);
     } finally {

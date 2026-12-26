@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Engine, Tint } from '../engine/Engine';
 import { LAYERS, layerOf, type LayerId } from '../engine/layers';
-import { jointClips, type MotionClip } from '../engine/motion';
+import { bonesOf, jointClips, type MotionClip } from '../engine/motion';
 import type { DB } from '../data/db';
 import { JOINT_SITES } from '../data/joints';
 import type { Question } from '../quiz/decks';
@@ -130,12 +130,19 @@ export async function stageMovement(engine: Engine, db: DB, q: Question, alive: 
   if (v) engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
 }
 
+/** Draws some structures as glass and leaves all others as they are. */
+function seeThrough(engine: Engine, glass: string[]) {
+  const solid = new Set(engine.objects.keys());
+  for (const id of glass) solid.delete(id);
+  engine.setXray(glass.length > 0, solid, 0.3);
+}
+
 /** The bones of the body part, with all its muscles or only those that take part. */
 function movementIds(engine: Engine, clip: MotionClip, q: Question, all: boolean): Set<string> {
   const part = q.region ? idsInRegion(engine, q.region) : [...engine.objects.keys()];
   const work = new Set([...clip.muscles, ...clip.assist, ...clip.stretch]);
   // the bones are never cut off at the edge of the region: a hand is not shown without its arm
-  const ids = [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id);
+  const ids = bonesOf(clip, [...engine.objects.values()].filter((o) => o.layer === 'skeleton').map((o) => o.rec.id));
   if (all) ids.push(...part.filter((id) => engine.objects.get(id)?.layer === 'muscles'));
   else if (q.type === 'mover') ids.push(...work);
   return new Set(ids);
@@ -277,6 +284,7 @@ export function revealAnswer(engine: Engine, db: DB, q: Question, ok: boolean, p
     if (!clip) return;
     engine.setIsolate(movementIds(engine, clip, { ...q, type: 'mover' }, false));
     engine.motion.setQuiet(false);
+    seeThrough(engine, engine.motion.view(clip)?.fade ?? []);
     return;
   }
   if (q.type === 'case') {
@@ -321,11 +329,14 @@ export async function showOnModel(engine: Engine, db: DB, q: Question, m: OnMode
     engine.batch(() => {
       engine.setTint(new Map());
       engine.setXray(false, null);
-      engine.setIsolate(new Set([...skeleton, ...clip.muscles, ...clip.assist, ...clip.stretch]));
+      engine.setIsolate(new Set([...bonesOf(clip, skeleton), ...clip.muscles, ...clip.assist, ...clip.stretch]));
     });
     engine.motion.play(clip, { loop: true, speed: 1 });
     const v = engine.motion.view(clip);
-    if (v) engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    if (v) {
+      seeThrough(engine, v.fade);
+      engine.frameBox(v.box, { dir: v.dir, pad: 1.06 });
+    }
     return;
   }
   const ids = m.ids.filter((id) => engine.objects.has(id));

@@ -122,7 +122,7 @@ export interface OrganicUniforms extends RigUniforms {
   uTintAmt: U<number>;
   uRim: U<THREE.Vector4>; // rim colour (linear) and strength
   uGlow: U<number>; // bloom amount of the rim, written to alpha
-  uGlass: U<number>; // 1: a faded structure is clear where it is looked at face on and shows its outline, like glass
+  uGlass: U<number>; // above 0 for a faded structure: how much of it is left where it is looked at face on. Its outline stays, like that of glass
   uAOOn: U<number>;
   uAOStr: U<number>; // baked AO on ambient light
   uAODir: U<number>; // baked AO on direct diffuse
@@ -300,7 +300,7 @@ float org_field(vec3 p, out float micro){
     totalEmissiveRadiance += uRim.rgb * ((uLmBits != 0 ? 0.0 : 0.05) + rimFres * 1.25) * uRim.w;
     ragaGlow = uGlow * rimFres * 0.7;
   }
-  if (uGlass > 0.0) diffuseColor.a = mix(diffuseColor.a * 0.4, min(0.9, diffuseColor.a * 4.0), rimFres);
+  if (uGlass > 0.0) diffuseColor.a = mix(diffuseColor.a * uGlass, min(0.9, diffuseColor.a * 4.0), rimFres);
   totalEmissiveRadiance += lmEmit;
   ragaGlow = max(ragaGlow, lmGlow);
   if (work > 0.0) {
