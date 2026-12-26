@@ -8,19 +8,78 @@ import type { Pose } from './skeleton';
 
 export interface Track {
   id: string;
-  /** [position, pose] with rising positions; the first pose of every track is reached from rest */
+  /** [position, pose] with rising positions */
   way: [number, Pose][];
   /** number of stored shapes */
   keys: number;
-  /** solver steps between two stored shapes */
-  sub?: number;
-  /** poses to pass on the way from the anatomical position to position 0 (solved, not stored) */
+  /** poses to pass on the way from the anatomical position to the stored positions (solved, not stored) */
   from?: Pose[];
+  /** trunk movements to one side: the left half of the body is the mirror image of the opposite movement */
+  twoSided?: boolean;
+  /** the trunk itself moves, so the closed chest wall used for arm movements does not apply */
+  trunk?: boolean;
 }
 
+/** Way through the anatomical position: from `a` to `b`, with the position of rest placed by the size of the angles. */
+const through = (a: Pose, b: Pose): Track['way'] => {
+  const size = (p: Pose) => Math.max(...Object.values(p).map(Math.abs));
+  return [[0, a], [Math.round((size(a) / (size(a) + size(b))) * 1e4) / 1e4, {}], [1, b]];
+};
+const line = (a: Pose, b: Pose): Track['way'] => [[0, a], [1, b]];
+
 export const TRACKS: Track[] = [
-  { id: 'sh-abd', way: [[0, { 'sh.abd': -8 }], [0.046, {}], [1, { 'sh.abd': 165 }]], keys: 12 },
-  { id: 'sh-flex', way: [[0, { 'sh.flex': -50 }], [0.2326, {}], [1, { 'sh.flex': 165 }]], keys: 14 },
+  // shoulder
+  { id: 'sh-abd', way: through({ 'sh.abd': -8 }, { 'sh.abd': 165 }), keys: 13 },
+  { id: 'sh-flex', way: through({ 'sh.flex': -50 }, { 'sh.flex': 165 }), keys: 14 },
+  { id: 'sh-rot', from: [{ 'el.flex': 45 }], way: [[0, { 'el.flex': 90, 'sh.rot': -60 }], [0.46, { 'el.flex': 90 }], [1, { 'el.flex': 90, 'sh.rot': 70 }]], keys: 9 },
+  { id: 'sh-hor', from: [{ 'sh.abd': 45 }], way: [[0, { 'sh.abd': 88, 'sh.hor': -32, 'gird.pro': -8 }], [0.24, { 'sh.abd': 88 }], [1, { 'sh.abd': 88, 'sh.hor': 112, 'gird.pro': 16 }]], keys: 10 },
+  // shoulder girdle
+  { id: 'gi-el', way: through({ 'gird.el': -9 }, { 'gird.el': 27 }), keys: 7 },
+  { id: 'gi-pro', way: through({ 'gird.pro': -14 }, { 'gird.pro': 24 }), keys: 7 },
+  // elbow and forearm
+  { id: 'el-flex', way: line({}, { 'el.flex': 145 }), keys: 11 },
+  { id: 'ra-pro', from: [{ 'el.flex': 45 }], way: line({ 'el.flex': 90 }, { 'el.flex': 90, 'ra.pro': 150 }), keys: 9 },
+  // wrist
+  { id: 'wr-flex', way: through({ 'wr.flex': -65 }, { 'wr.flex': 75 }), keys: 9 },
+  { id: 'wr-dev', way: through({ 'wr.dev': -30 }, { 'wr.dev': 20 }), keys: 6 },
+  // fingers
+  { id: 'fi-flex', way: through({ 'fi.mcp': -22, 'th.abd': 8 }, { 'fi.mcp': 82, 'fi.pip': 98, 'fi.dip': 58, 'fi.cup': 0.5, 'fi.abd': -5, 'th.abd': 18 }), keys: 10 },
+  { id: 'fi-abd', way: through({ 'fi.abd': -7 }, { 'fi.abd': 17 }), keys: 6 },
+  { id: 'fi-lumb', from: [], way: line({ 'fi.mcp': -8, 'fi.pip': 52, 'fi.dip': 34, 'th.abd': 10 }, { 'fi.mcp': 72, 'fi.pip': 4, 'fi.dip': 2, 'th.abd': 10 }), keys: 8 },
+  // thumb
+  { id: 'th-flex', way: through({ 'th.flex': -20, 'th.mcp': -8, 'th.ip': -12 }, { 'th.flex': 32, 'th.mcp': 48, 'th.ip': 72 }), keys: 9 },
+  { id: 'th-abd', way: through({ 'th.abd': -6 }, { 'th.abd': 48 }), keys: 7 },
+  { id: 'th-opp', way: [[0, {}], [0.45, { 'th.abd': 44, 'th.opp': 34, 'th.flex': 2 }], [1, { 'th.abd': 40, 'th.opp': 78, 'th.flex': 34, 'th.mcp': 26, 'th.ip': 22, 'f5.mcp': 52, 'f5.pip': 38, 'f5.dip': 18, 'fi.cup': 0.8 }]], keys: 10 },
+  // hip
+  { id: 'hp-flex', way: [[0, { 'hip.flex': -22 }], [0.16, {}], [1, { 'hip.flex': 115, 'kn.flex': 100 }]], keys: 12 },
+  { id: 'hp-abd', way: [[0, { 'hip.abd': -24, 'hip.flex': 14 }], [0.35, {}], [1, { 'hip.abd': 45 }]], keys: 9 },
+  { id: 'hp-rot', from: [{ 'kn.flex': 45 }], way: [[0, { 'kn.flex': 90, 'hip.rot': -40 }], [0.5, { 'kn.flex': 90 }], [1, { 'kn.flex': 90, 'hip.rot': 38 }]], keys: 9 },
+  { id: 'hp-tailor', way: line({}, { 'hip.flex': 50, 'hip.abd': 30, 'hip.rot': -34, 'kn.flex': 88 }), keys: 10 },
+  // knee
+  { id: 'kn-flex', way: line({}, { 'kn.flex': 138 }), keys: 11 },
+  { id: 'kn-rot', from: [{ 'kn.flex': 45 }], way: [[0, { 'kn.flex': 90, 'kn.rot': -38 }], [0.56, { 'kn.flex': 90 }], [1, { 'kn.flex': 90, 'kn.rot': 28 }]], keys: 7 },
+  // ankle and foot
+  { id: 'an-flex', way: through({ 'an.flex': -48 }, { 'an.flex': 22 }), keys: 9 },
+  { id: 'st-inv', way: through({ 'st.inv': -18 }, { 'st.inv': 32 }), keys: 7 },
+  { id: 'to-flex', way: through({ 'to.mtp': -48, 'gt.mtp': -58 }, { 'to.mtp': 28, 'to.pip': 42, 'to.dip': 34, 'gt.mtp': 34, 'gt.ip': 48 }), keys: 9 },
+  // spine
+  { id: 'sp-flex', trunk: true, way: through({ 'lum.flex': -24, 'tho.flex': -14, 'cer.flex': -30, 'sh.flex': -20 }, { 'lum.flex': 50, 'tho.flex': 28, 'cer.flex': 30, 'sh.flex': 74 }), keys: 12 },
+  { id: 'sp-lat', trunk: true, twoSided: true, way: through({ 'lum.lat': -20, 'tho.lat': -20, 'cer.lat': -18 }, { 'lum.lat': 20, 'tho.lat': 20, 'cer.lat': 18 }), keys: 9 },
+  { id: 'sp-rot', trunk: true, twoSided: true, way: through({ 'lum.rot': -6, 'tho.rot': -32 }, { 'lum.rot': 6, 'tho.rot': 32 }), keys: 9 },
+  // neck
+  { id: 'ne-flex', trunk: true, way: through({ 'cer.flex': -60, nod: -12 }, { 'cer.flex': 48, nod: 12 }), keys: 11 },
+  { id: 'ne-lat', trunk: true, twoSided: true, way: through({ 'cer.lat': -42 }, { 'cer.lat': 42 }), keys: 9 },
+  { id: 'ne-rot', trunk: true, twoSided: true, way: through({ 'cer.rot': -74 }, { 'cer.rot': 74 }), keys: 11 },
+  // jaw
+  { id: 'jw-open', trunk: true, way: line({}, { 'jaw.open': 30 }), keys: 7 },
+  { id: 'jw-pro', trunk: true, way: line({}, { 'jaw.open': 3, 'jaw.pro': 1 }), keys: 4 },
+  { id: 'jw-lat', trunk: true, twoSided: true, way: [[0, { 'jaw.open': 4, 'jaw.lat': -1 }], [0.5, { 'jaw.open': 4 }], [1, { 'jaw.open': 4, 'jaw.lat': 1 }]], keys: 5 },
+  // breathing
+  { id: 'br', trunk: true, way: line({}, { breath: 1 }), keys: 6 },
+  // larynx
+  { id: 'la-abd', trunk: true, way: through({ 'lar.abd': -12 }, { 'lar.abd': 26 }), keys: 6 },
+  { id: 'la-tilt', trunk: true, way: line({}, { 'lar.tilt': 12 }), keys: 4 },
+  { id: 'la-swallow', trunk: true, way: line({}, { swallow: 1 }), keys: 5 },
 ];
 
 /** Pose at a position on a track. */

@@ -267,6 +267,9 @@ seg("sternum", "t4", ["manubrium-of-sternum", "body-of-sternum", "xiphoid-proces
     rot([0, st_top[:, 1].max(), st_top[:, 2].mean()], X, ("breath", -2.2)),
 ])
 
+# the top of the diaphragm: comes down when it contracts (about 6 cm in a deep breath, 1.5 cm at rest)
+seg("dome", "t10", [], [mov([0, -0.98, 0.2], ("breath", 0.045))])
+
 # ------------------------------------------------------------------ shoulder girdle and arm
 sc, sc_gap = contact("clavicle-r", "manubrium-of-sternum")
 Pc = V("clavicle-r")

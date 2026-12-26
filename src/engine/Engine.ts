@@ -286,6 +286,7 @@ export class Engine {
 
     this.motion = new Motion({
       objects: this.objects,
+      base: opts.base,
       attachBoneMap: () => this.attachBone,
       invalidate: () => this.invalidate(),
       setMotionActive: (on) => this.setMotionActive(on),
@@ -1164,6 +1165,11 @@ export class Engine {
     return !!m && m.opacity < 0.2;
   }
 
+  private softMesh(m: THREE.Object3D) {
+    const o = this.objects.get(m.userData.sid as string);
+    return !!o && this.motion.isSoft(o);
+  }
+
   pickAt(clientX: number, clientY: number): PickResult | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -1176,7 +1182,15 @@ export class Engine {
     // With a cut plane the nearest triangle of a mesh may be one that is not drawn, so take every hit
     // and drop those on the removed side; without a cut the first hit per mesh is enough.
     (this.raycaster as any).firstHitOnly = !this.clip;
-    const hits = this.raycaster.intersectObjects(this.getPickables(), false).filter((h) => this.keptByCut(h.point));
+    // muscles bent by the motion rig are not where their mesh is, so they are tested in their present shape
+    const bent = this.motion.busy;
+    const targets = bent ? this.getPickables().filter((m) => !this.softMesh(m)) : this.getPickables();
+    const hits: { object: THREE.Object3D; point: THREE.Vector3; distance: number }[] = this.raycaster.intersectObjects(targets, false).filter((h) => this.keptByCut(h.point));
+    if (bent) {
+      const first = hits.find((h) => !this.isGhostMesh(h.object))?.distance ?? Infinity;
+      for (const h of this.motion.raycast(this.raycaster.ray, this.raycaster.near, Math.min(this.raycaster.far, first), (o) => o.mats.some((m) => m.opacity >= 0.2))) hits.push({ object: h.mesh, point: h.point, distance: h.distance });
+      hits.sort((a, b) => a.distance - b.distance);
+    }
     const solid = hits.find((h) => !this.isGhostMesh(h.object)) ?? hits[0] ?? null;
     let lm: THREE.Intersection | null = null;
     if (this.lmMesh) {
@@ -1291,7 +1305,7 @@ export class Engine {
     if (this.controls.update()) moving = true;
     if (this.motion.update(now)) moving = true;
     if (this.motion.animating) moving = true;
-    if (this.pointerMoved && this.pointerInside && !this.downAt && this.lastPointer && this.lastPointer.type === 'mouse') {
+    if (this.pointerMoved && this.pointerInside && !this.downAt && !this.motion.animating && this.lastPointer && this.lastPointer.type === 'mouse') {
       this.pointerMoved = false;
       const hit = this.pickAt(this.lastPointer.x, this.lastPointer.y);
       const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1503,7 +1517,7 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();
-    this.motion.stop();
+    this.motion.dispose();
     this.post?.dispose();
     this.bgTex.dispose();
     this.renderer.dispose();

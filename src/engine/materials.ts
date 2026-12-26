@@ -99,10 +99,11 @@ export interface TissueMaterial extends THREE.MeshPhysicalMaterial {
   };
 }
 
-/** Accent colours shared by every tissue material (linear, set from sRGB hex). */
+/** Colours of working and lengthening muscle, shared by every tissue material (linear, set from sRGB hex). */
 export const ACCENT = {
-  eosin: { value: new THREE.Color('#ff5d8f') },
-  violet: { value: new THREE.Color('#7b6cff') },
+  eosin: { value: new THREE.Color('#e2401f') },
+  violet: { value: new THREE.Color('#6d6fc4') },
+  fire: { value: 0 },
 };
 
 /** Landmark decal slots shared by every tissue material; each structure owns some via uLmBits. */
@@ -115,7 +116,7 @@ export const LM = {
   time: { value: 0 },
 };
 
-const ORGANIC_KEY = 'raga-organic-v2';
+const ORGANIC_KEY = 'raga-organic-v3';
 
 /**
  * Tissue material. `rig` uniforms may be shared by all meshes of one structure (they bend together);
@@ -174,6 +175,7 @@ export function makeTissueMaterial(kind: TissueKind, opts: { lite?: boolean; ao?
     uStretch: { value: 0 },
     uEosin: ACCENT.eosin,
     uViolet: ACCENT.violet,
+    uFire: ACCENT.fire,
     uRestModel: { value: new THREE.Matrix4() },
     uRestNormal: { value: new THREE.Matrix3() },
     uLmBits: { value: 0 },

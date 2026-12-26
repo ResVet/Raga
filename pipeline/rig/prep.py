@@ -124,7 +124,7 @@ class Rig:
 
     def points(self, spec, P, names, I=None):
         """Anchor points of one end: (x, a, b, w, tol, cluster)."""
-        m = re.match(r"([@#]?[\w=-]+\*?)((?:[!~^][\w:.]+)*)$", spec)
+        m = re.match(r"([@#]?[\w=+-]+\*?)((?:[!~^][\w:.]+)*)$", spec)
         base, opt = m.group(1), m.group(2)
         tol = 2.6 if base[0] == "@" else 2.2
         ex = []
@@ -171,9 +171,26 @@ class Rig:
             out.append((S, a, b, w, np.full(len(S), 3.0, np.float32), np.full(len(S), -1)))
         elif base == "belly":
             S = P[(np.abs(P[:, 0]) < 0.006) & (P[:, 2] > 0.02)]
-            lo, hi = 0.86, 1.2
+            lo, hi = self.bone_points("hip-bone-r")[:, 1].min() + 0.09, self.bone_points("xiphoid-process")[:, 1].min()
             w = np.clip((S[:, 1] - lo) / (hi - lo), 0, 1).astype(np.float32)
             out.append((S, np.full(len(S), self.seg["sternum"]), np.full(len(S), self.seg["pelvis"]), w, np.full(len(S), 3.0, np.float32), np.full(len(S), -1)))
+        elif base.startswith("low="):
+            f, _ = part
+            S = P[P[:, 1] < P[:, 1].min() + f * np.ptp(P[:, 1])]
+            ks = [self.sid(x) for x in base[4:].split("+")]
+            D = np.stack([cKDTree(np.vstack([self.bone_points(b) for b in self.skel["segs"][k]["b"]])).query(S)[0] for k in ks], 1)
+            out.append((S, np.array(ks)[D.argmin(1)], np.full(len(S), -1), np.ones(len(S), np.float32), np.full(len(S), 2.5, np.float32), np.full(len(S), -1)))
+        elif base.startswith("tendon="):
+            S = P[self._tend == 1]
+            out.append((S, np.full(len(S), self.sid(base[7:])), np.full(len(S), -1), np.ones(len(S), np.float32), np.full(len(S), 1.6, np.float32), np.full(len(S), -1)))
+        elif base.startswith("midline="):
+            S = P[np.abs(P[:, 0]) < 0.0015]
+            ks = [self.sid(x) for x in base[8:].split("+")]
+            if len(ks) == 1:
+                out.append((S, np.full(len(S), ks[0]), np.full(len(S), -1), np.ones(len(S), np.float32), np.full(len(S), 1.5, np.float32), np.full(len(S), -1)))
+            else:
+                D = [cKDTree(np.vstack([self.bone_points(b) for b in self.skel["segs"][k]["b"]])).query(S)[0] for k in ks]
+                out.append((S, np.full(len(S), ks[0]), np.full(len(S), ks[1]), (D[1] / (D[0] + D[1] + 1e-6)).astype(np.float32), np.full(len(S), 1.5, np.float32), np.full(len(S), -1)))
         elif base[0] == "#":
             k = names.index(base[1:])
             Q = np.vstack([sample(*self.mu.get(x + "-r")[:2], 0.002) for x in self.table[k]["m"]])
@@ -220,6 +237,11 @@ class Rig:
             a, b, t = pk.get(i)
             P.append(a); I.append(b + o); T.append(t); o += len(a)
         P, I, T = np.vstack(P), np.vstack(I), np.concatenate(T)
+        if q.get("half"):  # keep the right half and a narrow strip across the midline
+            I = I[(P[I][:, :, 0] < 0.002).any(1)]
+            u, inv = np.unique(I, return_inverse=True)
+            P, T, I = P[u], T[u], inv.reshape(-1, 3).astype(np.uint32)
+        self._tend = T
         rec = []
         dt = np.dtype([("x", "<f4", 3), ("a", "<i4"), ("b", "<i4"), ("w", "<f4"), ("u", "<f4"), ("tol", "<f4"), ("cl", "<i4")])
         for u, end in ((0.0, q["o"]), (1.0, q["i"])):
@@ -265,10 +287,13 @@ class Rig:
 
     def job(self, path, hull="t6"):
         with open(path, "w") as h:
-            h.write(f"sdf {WORK}segs.sdf\nhull {len(self.segs)} {self.seg[hull]}\nclusters {len(self.table)}\n")
+            h.write(f"sdf {WORK}segs.sdf\nhull {len(self.segs) if hull else -1} {self.seg[hull] if hull else 0}\n")
+            L = [("humerus", 1, "gh", "el"), ("radius", 1, "el", "wr1"), ("ulna", 1, "el", "wr1"), ("femur", 2, "hip", "kn"), ("tibia", 2, "kn", "an")]
+            h.write(f"long {len(L)}\n" + "".join(f"{self.sid(s)} {g} {' '.join(map(str, self.J[a] + self.J[b]))}\n" for s, g, a, b in L))
+            h.write(f"clusters {len(self.table)}\n")
             for q in self.table:
                 pull = [self.sid(p) for p in q["pull"]]
-                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} hull {q['hull']} nohit {q['nohit']} pull {len(pull)} {' '.join(map(str, pull))}\n")
+                h.write(f"{q['name']} {OUT}{q['name']}.nod sheet {q['sheet']} tension {q['tension']} tendon {q['tendon']} smooth {q['smooth']} fascia {q['fascia']} hull {q['hull']} nohit {q['nohit']} ride {q['ride']} limb {q['limb']} pull {len(pull)} {' '.join(map(str, pull))}\n")
 
 
 def main():
@@ -279,10 +304,11 @@ def main():
     if "-s" in sys.argv:
         r.write_segs()
     todo = [k for k, q in enumerate(r.table) if not only or q["name"] in only]
-    with ThreadPoolExecutor(2) as ex:
+    with ThreadPoolExecutor(1) as ex:
         for n, s in ex.map(r.write_cluster, todo):
             print(f"{n:38s} {s}", flush=True)
     r.job(WORK + "job.txt")
+    r.job(WORK + "job-trunk.txt", None)  # the chest wall changes shape: contact with the single ribs instead
     json.dump([dict(name=q["name"], m=q["m"], joint=bool(q.get("joint"))) for q in r.table], open(WORK + "clusters.json", "w"))
 
 
