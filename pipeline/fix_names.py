@@ -5,6 +5,7 @@ Run it after refine.mjs and fix_landmarks.py. It is safe to run more than once.
 """
 import json
 import os
+import re
 import struct
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,8 +58,9 @@ def main():
                 rec[f] = v
                 changed += 1
     for g, la in fixes["groups"].items():
-        if cat["groups"][g].get("la") != la:
-            cat["groups"][g]["la"] = la
+        rec = cat["groups"].setdefault(g, {"parent": None, "la": None, "k": re.sub(r"[^a-z0-9]+", "-", g.lower()).strip("-")})
+        if rec["la"] != la:
+            rec["la"] = la
             changed += 1
     unknown = set(names) - used
     if unknown:
