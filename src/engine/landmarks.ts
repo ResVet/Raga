@@ -10,10 +10,10 @@ export const LANDMARK_KINDS: LandmarkKind[] = ['process', 'fossa', 'line', 'surf
 
 export const LANDMARK_COLORS: Record<LandmarkKind, string> = {
   process: '#ffa94d', // processes, tubercles, tuberosities, trochanters, condyles, epicondyles, heads, malleoli, spines
-  fossa: '#9b8cff', // fossae, notches, impressions, sinuses
-  line: '#ffe066', // lines, crests, borders, ridges, lips, grooves (sulci)
+  fossa: '#9b8cff', // fossae, notches, impressions, small pits (foveae)
+  line: '#ffe066', // lines, crests, borders, ridges, lips, grooves (sulci), fissures
   surface: '#3ddcf0', // articular facets and surfaces, trochlea, capitulum, areas
-  foramen: '#4ade80', // foramina, canals, apertures, foveae and small pits
+  foramen: '#4ade80', // foramina, canals, apertures
   part: '#2f7bd6', // bodies, necks, rami, angles, bases of a bone
 };
 
@@ -38,10 +38,16 @@ export const LANDMARK_RADIUS: Record<LandmarkKind, [number, number]> = {
 };
 
 const RX: [LandmarkKind, RegExp][] = [
-  ['foramen', /foram|canal|apertur|hiatus|porus|meatus|ostium|opening|fovea|foveol|\bpits?\b|orific/i],
+  // names that a later rule would put into the wrong group
+  ['fossa', /sella turcica|trochlear (notch|fovea)|acetabular (fossa|notch)|acetabulum|impression/i],
+  ['process', /articular process|trochlear spine|arcuate eminence|sphenoidal lingula|collicul|promontor|superciliary/i],
+  ['part', /interarticularis|(upper|lower) lip|septum|\bend\b|\bangle\b|head of pancreas|pyloric canal/i],
+  ['line', /fissure|pecten|limbus|symphysis|curvature/i],
+  // the rest
+  ['foramen', /foram|canal|apertur|hiatus|porus|meatus|ostium|opening|orific/i],
   ['line', /\bline|linea|crest|crista|border|margo|margin|ridge|\blip\b|labium|groove|sulc|lineae|spiral|arcuate/i],
-  ['surface', /facet|facies|surface|articular|trochlea|capitul|plateau|\barea\b|acetabul|lunate surface|circumferen/i],
-  ['fossa', /fossa|notch|incisur|impress|depress|cavit|recess|sinus|hollow|concav|groove of|vallecul/i],
+  ['surface', /facet|facies|surface|articular|trochlea|capitul|plateau|\barea\b|circumferen/i],
+  ['fossa', /fossa|fovea|foveol|\bpits?\b|notch|incisur|impress|depress|cavit|recess|sinus|hollow|concav|groove of|vallecul/i],
   ['process', /process|tubercl|tubercul|tuberos|trochanter|condyl|epicondyl|\bhead\b|caput|capitis|malleol|spine\b|spina|spinous|protuber|eminen|apex|hamul|hook|styloid|coracoid|acromi|olecran|horn|cornu|promin|sustentacul|tuber\b|dens\b/i],
   ['part', /body|corpus|neck|collum|shaft|ramus|\bala\b|wing|angle|angul|base\b|basis/i],
 ];

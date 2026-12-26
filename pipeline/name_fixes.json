@@ -6,6 +6,17 @@
   "insular-branches-of-middle-cerebral-artery-m2": "insular-branches-of-middle-cerebral-artery",
   "insular-branches-of-middle-cerebral-artery-m2-segment": "insular-branches-of-middle-cerebral-artery"
  },
+ "groups": {
+  "Skeletal system": "Systema skeletale",
+  "Joints": "Juncturae",
+  "Muscular system": "Systema musculare",
+  "Visceral systems": "Systemata visceralia",
+  "Nervous system & Sense organs": "Systema nervosum et organa sensuum",
+  "Sense organs": "Organa sensuum",
+  "Lymphoid organs": "Systema lymphoideum",
+  "Superior deep lateral nodes": "Nodi cervicales laterales profundi superiores",
+  "Regions of human body": "Regiones corporis"
+ },
  "names": {
   "olfactory-nerve-i": { "en": "Olfactory nerve (I)", "la": "Nervus olfactorius" },
   "optic-nerve-ii": { "en": "Optic nerve (II)", "la": "Nervus opticus" },

@@ -38,6 +38,8 @@ const odd = [...plain, ...marks].filter((s) => /\?|\/\/|\.$/.test(s.en));
 check(odd.length === 0, 'no leftovers in the names', odd.map((s) => s.en).join(' | '));
 const mute = [...plain, ...marks].filter((s) => !s.la && !written.get(s.k)?.la);
 check(mute.length === 0, 'every structure and landmark has a Latin name', mute.map((s) => s.k).join(' '));
+const tree = json('catalog').groups, bare = [...new Set(plain.flatMap((s) => s.path))].filter((g) => !tree[g]?.la);
+check(bare.length === 0, 'every group has a Latin name', bare.join(' | '));
 
 // ------------------------------------------------------------------ landmarks
 const boxes = new Map();

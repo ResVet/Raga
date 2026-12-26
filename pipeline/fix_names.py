@@ -56,6 +56,10 @@ def main():
             if rec.get(f) != v:
                 rec[f] = v
                 changed += 1
+    for g, la in fixes["groups"].items():
+        if cat["groups"][g].get("la") != la:
+            cat["groups"][g]["la"] = la
+            changed += 1
     unknown = set(names) - used
     if unknown:
         raise SystemExit(f"no structure or landmark is called {sorted(unknown)}")
